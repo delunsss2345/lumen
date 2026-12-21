@@ -17,9 +17,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - fixture: worker-launch-error
+          - fixture: writestream-linux
             os: ubuntu-latest
-            sha: df371711f1a25de5669172bbb5192c22ceb8c025
+            sha: b8084837e3efb8b628e9e8f934cdf34fc058488d
+          - fixture: writestream-windows
+            os: windows-latest
+            sha: b8084837e3efb8b628e9e8f934cdf34fc058488d
+          - fixture: readfile-current-position
+            os: ubuntu-latest
+            sha: 65ed3492fa085c3544115a3eb51ddeea216589f0
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -37,10 +43,10 @@ jobs:
           test "$actual" = "$EXPECTED_SHA"
           cargo --version
           case "$FIXTURE" in
-            linux-file-cursor)
-              cargo test --locked -p lumen-runtime --test fs_read_position -- --exact explicit_read_position_keeps_the_sequential_cursor ;;
-            worker-launch-error)
-              cargo test --locked -p lumen-runtime --lib -- --exact worker::tests::failed_launch_does_not_register_a_worker_or_inbox ;;
+            writestream-linux|writestream-windows)
+              cargo test --locked -p lumen-runtime --test write_stream_destroy -- --exact write_stream_destroy_preserves_close_and_callback_semantics ;;
+            readfile-current-position)
+              cargo test --locked -p lumen-runtime --test fs_read_file_position -- --exact read_file_consumes_remaining_descriptor_bytes_without_closing_it ;;
             *) exit 2 ;;
           esac 2>&1 | tee test-result.log
           grep -F '1 passed; 0 failed' test-result.log
