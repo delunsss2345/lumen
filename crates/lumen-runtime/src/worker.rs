@@ -106,6 +106,24 @@ struct WorkerSpec {
 /// `("message", u8array)`, `("error", string)`, or `("exit", code)`. `opts` (node mode):
 /// `{ node: true, eval: bool, init: Uint8Array }`.
 pub(crate) fn op_worker_spawn(ctx: &mut Ctx, _t: Value, args: &[Value]) -> Result<Value, Value> {
+    op_worker_spawn_with(ctx, args, |spec, to_worker_rx, to_main_tx, stop| {
+        std::thread::Builder::new()
+            .name(format!("lumen-worker-{}", spec.thread_id))
+            .spawn(move || run_worker(spec, to_worker_rx, to_main_tx, stop))
+            .map(drop)
+    })
+}
+
+fn op_worker_spawn_with(
+    ctx: &mut Ctx,
+    args: &[Value],
+    launch: impl FnOnce(
+        WorkerSpec,
+        Receiver<ToWorker>,
+        Sender<ToMain>,
+        Arc<AtomicBool>,
+    ) -> std::io::Result<()>,
+) -> Result<Value, Value> {
     let entry = ctx
         .coerce_string(args.first().unwrap_or(&Value::Undefined))?
         .to_string();
@@ -134,23 +152,6 @@ pub(crate) fn op_worker_spawn(ctx: &mut Ctx, _t: Value, args: &[Value]) -> Resul
     let stop = Arc::new(AtomicBool::new(false));
     let thread_id = NEXT_THREAD_ID.fetch_add(1, Ordering::SeqCst);
 
-    let id = {
-        let reg = registry(ctx);
-        let id = reg.next;
-        reg.next += 1;
-        reg.workers.insert(
-            id,
-            WorkerEntry {
-                to_worker: Some(to_worker_tx),
-                dispatch: dispatch.clone(),
-                stop: Arc::clone(&stop),
-                keep_alive: true,
-                inbox_task: None,
-            },
-        );
-        id
-    };
-
     let spec = WorkerSpec {
         entry,
         is_module,
@@ -159,11 +160,26 @@ pub(crate) fn op_worker_spawn(ctx: &mut Ctx, _t: Value, args: &[Value]) -> Resul
         init,
         thread_id,
     };
-    let worker_stop = Arc::clone(&stop);
-    std::thread::Builder::new()
-        .name(format!("lumen-worker-{thread_id}"))
-        .spawn(move || run_worker(spec, to_worker_rx, to_main_tx, worker_stop))
-        .expect("spawn worker thread");
+    // An early worker message can wait in the channel until the inbox is armed.
+    launch(spec, to_worker_rx, to_main_tx, Arc::clone(&stop))
+        .map_err(|e| ctx.make_error("Error", format!("cannot spawn worker thread: {e}")))?;
+
+    let id = {
+        let reg = registry(ctx);
+        let id = reg.next;
+        reg.next += 1;
+        reg.workers.insert(
+            id,
+            WorkerEntry {
+                to_worker: Some(to_worker_tx),
+                dispatch,
+                stop,
+                keep_alive: true,
+                inbox_task: None,
+            },
+        );
+        id
+    };
 
     arm_main_inbox(ctx, MainInbox { id, rx: to_main_rx });
     let o = Value::Obj(ctx.new_object());
@@ -716,6 +732,39 @@ const NODE_WORKER_SCOPE_JS: &str = r#"
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn failed_launch_does_not_register_a_worker_or_inbox() {
+        let mut runtime = Runtime::new();
+        let engine = runtime.engine();
+        engine
+            .eval("globalThis.__testWorkerDispatch = () => {};", false)
+            .unwrap();
+        let ctx = engine.ctx();
+        let global = ctx.global_this();
+        let callback = ctx.get_member(&global, "__testWorkerDispatch").unwrap();
+        let initial_next = registry(ctx).next;
+        let args = [
+            Value::from_string("unused.mjs".into()),
+            Value::Bool(true),
+            callback,
+        ];
+
+        let error = match op_worker_spawn_with(ctx, &args, |_, _, _, _| {
+            Err(std::io::Error::other("simulated launch error"))
+        }) {
+            Err(error) => error,
+            Ok(_) => panic!("failed worker was published"),
+        };
+
+        assert!(matches!(ctx.get_member(&error, "name"), Ok(Value::Str(v)) if &*v == "Error"));
+        assert!(
+            matches!(ctx.get_member(&error, "message"), Ok(Value::Str(v)) if v.contains("simulated launch error"))
+        );
+        assert_eq!(registry(ctx).next, initial_next);
+        assert!(registry(ctx).workers.is_empty());
+        assert!(ctx.host_mut::<TaskRegistry>().unwrap().is_empty());
+    }
 
     #[test]
     fn missing_web_worker_entry_reports_error_then_exits() {
