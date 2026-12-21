@@ -1,35 +1,58 @@
-name: Validate Lumen RustSec check
-
+name: Validate isolated Lumen changes
 on:
   push:
-    branches:
-      - validate/lumen-rust-cases-20261221
-
+    branches: [validate/lumen-rust-cases-20261221]
 permissions:
   contents: read
-
 jobs:
-  audit-smoke:
+  events:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: c862de5ba8aa068b1c69cba6a9cdb8d496ff3cd7
+          ref: bfe1d19c016294ed555038249e7f3d3356155761
           persist-credentials: false
       - name: Verify exact source
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "bfe1d19c016294ed555038249e7f3d3356155761"
+      - name: Run focused test
+        shell: bash
         run: |
-          git rev-parse HEAD
-          test "$(git rev-parse HEAD)" = "c862de5ba8aa068b1c69cba6a9cdb8d496ff3cd7"
-      - name: Install the pinned audit CLI
-        working-directory: ${{ runner.temp }}
-        env:
-          CARGO_HOME: ${{ runner.temp }}/lumen-rustsec-cargo
-        run: cargo install --locked --version '=0.23.0' --no-default-features cargo-audit
-      - name: Audit the checked-in Cargo.lock
-        working-directory: ${{ runner.temp }}
-        env:
-          CARGO_HOME: ${{ runner.temp }}/lumen-rustsec-cargo
+          set -o pipefail
+          cargo test --locked -p lumen-runtime --test events_iterator_finish 2>&1 | tee "$RUNNER_TEMP/lumen-focused.log"
+          grep -F '1 passed; 0 failed' "$RUNNER_TEMP/lumen-focused.log"
+  form-data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: a98954d3977125b471e5d5204b923dc7f9da531d
+          persist-credentials: false
+      - name: Verify exact source
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "a98954d3977125b471e5d5204b923dc7f9da531d"
+      - name: Run focused test
+        shell: bash
         run: |
-          test -f "$GITHUB_WORKSPACE/Cargo.lock"
-          "$CARGO_HOME/bin/cargo-audit" audit --file "$GITHUB_WORKSPACE/Cargo.lock"
+          set -o pipefail
+          cargo test --locked -p lumen-runtime --test form_data_iteration 2>&1 | tee "$RUNNER_TEMP/lumen-focused.log"
+          grep -F '1 passed; 0 failed' "$RUNNER_TEMP/lumen-focused.log"
+  fs-dir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ea88698598dc5adfba4347d6b5ceaf17ecd14986
+          persist-credentials: false
+      - name: Verify exact source
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "ea88698598dc5adfba4347d6b5ceaf17ecd14986"
+      - name: Run focused test
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p lumen-runtime --test fs_dir_close 2>&1 | tee "$RUNNER_TEMP/lumen-focused.log"
+          grep -F '1 passed; 0 failed' "$RUNNER_TEMP/lumen-focused.log"
