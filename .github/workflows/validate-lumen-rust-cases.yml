@@ -17,15 +17,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - fixture: timer-cancellation
+          - fixture: linux-file-cursor
             os: ubuntu-latest
-            sha: 683abd534da7c54687e37bdd1f0447b5e5b4f186
-          - fixture: worker-startup-exit
+            sha: f7b0f822ab59148b46cb0908c79a868293cb6882
+          - fixture: worker-launch-error
             os: ubuntu-latest
-            sha: fc7ff6772099702d066681133c8d582db4527871
-          - fixture: cli-error-paths
-            os: ubuntu-latest
-            sha: bd63eec9cd849f30313b799392fd6d214c05771b
+            sha: 0df5a9bc42dbb36925d0c90876e0bb485c569869
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -43,16 +40,10 @@ jobs:
           test "$actual" = "$EXPECTED_SHA"
           cargo --version
           case "$FIXTURE" in
-            timer-cancellation)
-              cargo test --locked -p lumen-timers --lib -- --exact tests::cancelled_timers_dont_accumulate_behind_a_live_interval ;;
-            worker-startup-exit)
-              cargo test --locked -p lumen-runtime --lib -- --exact worker::tests::missing_web_worker_entry_reports_error_then_exits ;;
-            cli-error-paths)
-              cargo test --locked -p lumen-cli --test error_paths ;;
+            linux-file-cursor)
+              cargo test --locked -p lumen-runtime --test fs_read_position -- --exact explicit_read_position_keeps_the_sequential_cursor ;;
+            worker-launch-error)
+              cargo test --locked -p lumen-runtime --lib -- --exact worker::tests::failed_launch_does_not_register_a_worker_or_inbox ;;
             *) exit 2 ;;
           esac 2>&1 | tee test-result.log
-          if [ "$FIXTURE" = cli-error-paths ]; then
-            grep -F '2 passed; 0 failed' test-result.log
-          else
-            grep -F '1 passed; 0 failed' test-result.log
-          fi
+          grep -F '1 passed; 0 failed' test-result.log
