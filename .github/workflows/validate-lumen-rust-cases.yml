@@ -17,12 +17,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - fixture: worker-launch-rejection
+          - fixture: periodic-timer
             os: ubuntu-latest
-            sha: 5b2ad2ca591fa6c1756571adec175825fbdf5fb5
-          - fixture: sqlite-runtime-drop
+            sha: 9a33c84979f02708a788e6fb853db599a0ad719b
+          - fixture: threadpool-producer-race
             os: ubuntu-latest
-            sha: 674b5c84da577682c5abc1507a51b12403b4657c
+            sha: d935d7f6295beda557b406bbf0ad559224e8b114
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -40,10 +40,10 @@ jobs:
           test "$actual" = "$EXPECTED_SHA"
           cargo --version
           case "$FIXTURE" in
-            worker-launch-rejection)
-              cargo test --locked -p lumen-runtime --lib -- --exact worker::launch_tests::failed_launch_does_not_register_a_worker_or_inbox ;;
-            sqlite-runtime-drop)
-              cargo test --locked -p lumen-runtime --test sqlite_runtime_drop -- --exact runtime_drop_releases_sqlite_handles_and_rolls_back_unfinished_work ;;
+            periodic-timer)
+              cargo test --locked -p lumen-timers --lib -- --exact tests::repeating_timers_keep_a_positive_period ;;
+            threadpool-producer-race)
+              cargo test --locked -p lumen-host --lib -- --exact tests::threadpool_keeps_accepted_work_when_producers_race_shutdown ;;
             *) exit 2 ;;
           esac 2>&1 | tee test-result.log
           grep -F '1 passed; 0 failed' test-result.log
