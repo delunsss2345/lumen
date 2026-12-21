@@ -5,54 +5,37 @@ on:
 permissions:
   contents: read
 jobs:
-  events:
+  cli-build-options:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: bfe1d19c016294ed555038249e7f3d3356155761
+          ref: 78abd369fa2d7e3a38d906908e485c568455b66b
           persist-credentials: false
       - name: Verify exact source
         shell: bash
-        run: test "$(git rev-parse HEAD)" = "bfe1d19c016294ed555038249e7f3d3356155761"
+        run: test "$(git rev-parse HEAD)" = "78abd369fa2d7e3a38d906908e485c568455b66b"
       - name: Run focused test
         shell: bash
         run: |
           set -o pipefail
-          cargo test --locked -p lumen-runtime --test events_iterator_finish 2>&1 | tee "$RUNNER_TEMP/lumen-focused.log"
-          grep -F '1 passed; 0 failed' "$RUNNER_TEMP/lumen-focused.log"
-  form-data:
+          cargo test --locked -p lumen-cli --test standalone_options 2>&1 | tee "$RUNNER_TEMP/lumen-focused.log"
+          grep -F '2 passed; 0 failed' "$RUNNER_TEMP/lumen-focused.log"
+  udp-drop:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: a98954d3977125b471e5d5204b923dc7f9da531d
+          ref: 9f07260d2ad686f48a00ab2754b5701f6a60d4f9
           persist-credentials: false
       - name: Verify exact source
         shell: bash
-        run: test "$(git rev-parse HEAD)" = "a98954d3977125b471e5d5204b923dc7f9da531d"
+        run: test "$(git rev-parse HEAD)" = "9f07260d2ad686f48a00ab2754b5701f6a60d4f9"
       - name: Run focused test
         shell: bash
         run: |
           set -o pipefail
-          cargo test --locked -p lumen-runtime --test form_data_iteration 2>&1 | tee "$RUNNER_TEMP/lumen-focused.log"
-          grep -F '1 passed; 0 failed' "$RUNNER_TEMP/lumen-focused.log"
-  fs-dir:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          ref: ea88698598dc5adfba4347d6b5ceaf17ecd14986
-          persist-credentials: false
-      - name: Verify exact source
-        shell: bash
-        run: test "$(git rev-parse HEAD)" = "ea88698598dc5adfba4347d6b5ceaf17ecd14986"
-      - name: Run focused test
-        shell: bash
-        run: |
-          set -o pipefail
-          cargo test --locked -p lumen-runtime --test fs_dir_close 2>&1 | tee "$RUNNER_TEMP/lumen-focused.log"
+          cargo test --locked -p lumen-node --lib net::tests::dropping_dgram_registry_signals_pending_receivers -- --exact 2>&1 | tee "$RUNNER_TEMP/lumen-focused.log"
           grep -F '1 passed; 0 failed' "$RUNNER_TEMP/lumen-focused.log"
