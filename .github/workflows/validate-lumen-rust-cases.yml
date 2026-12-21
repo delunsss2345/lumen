@@ -17,15 +17,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - fixture: http-error-response
+          - fixture: timer-cancellation
             os: ubuntu-latest
-            sha: eb47a780c81fd76e37fe9c8656aeaa86515ca550
-          - fixture: threadpool-shutdown
+            sha: 683abd534da7c54687e37bdd1f0447b5e5b4f186
+          - fixture: worker-startup-exit
             os: ubuntu-latest
-            sha: 7e37a7bfa9b8566d2ea04c6901435844ca005606
-          - fixture: windows-file-cursor
-            os: windows-latest
-            sha: f7b0f822ab59148b46cb0908c79a868293cb6882
+            sha: fc7ff6772099702d066681133c8d582db4527871
+          - fixture: cli-error-paths
+            os: ubuntu-latest
+            sha: bd63eec9cd849f30313b799392fd6d214c05771b
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -43,12 +43,16 @@ jobs:
           test "$actual" = "$EXPECTED_SHA"
           cargo --version
           case "$FIXTURE" in
-            http-error-response)
-              cargo test --locked -p lumen-runtime --test server_error_response -- --exact serve_sends_a_generic_500_when_error_handler_cannot_respond ;;
-            threadpool-shutdown)
-              cargo test --locked -p lumen-host --lib -- --exact tests::threadpool_drains_and_closes_with_a_retained_handle ;;
-            windows-file-cursor)
-              cargo test --locked -p lumen-runtime --test fs_read_position -- --exact explicit_read_position_keeps_the_sequential_cursor ;;
+            timer-cancellation)
+              cargo test --locked -p lumen-timers --lib -- --exact tests::cancelled_timers_dont_accumulate_behind_a_live_interval ;;
+            worker-startup-exit)
+              cargo test --locked -p lumen-runtime --lib -- --exact worker::tests::missing_web_worker_entry_reports_error_then_exits ;;
+            cli-error-paths)
+              cargo test --locked -p lumen-cli --test error_paths ;;
             *) exit 2 ;;
           esac 2>&1 | tee test-result.log
-          grep -F '1 passed; 0 failed' test-result.log
+          if [ "$FIXTURE" = cli-error-paths ]; then
+            grep -F '2 passed; 0 failed' test-result.log
+          else
+            grep -F '1 passed; 0 failed' test-result.log
+          fi
