@@ -17,9 +17,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - fixture: existing-stream-semantics
+          - fixture: worker-launch-rejection
             os: ubuntu-latest
-            sha: b8084837e3efb8b628e9e8f934cdf34fc058488d
+            sha: 5b2ad2ca591fa6c1756571adec175825fbdf5fb5
+          - fixture: sqlite-runtime-drop
+            os: ubuntu-latest
+            sha: 674b5c84da577682c5abc1507a51b12403b4657c
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -37,8 +40,10 @@ jobs:
           test "$actual" = "$EXPECTED_SHA"
           cargo --version
           case "$FIXTURE" in
-            existing-stream-semantics)
-              cargo test --locked -p lumen-runtime --test stream_semantics ;;
+            worker-launch-rejection)
+              cargo test --locked -p lumen-runtime --lib -- --exact worker::launch_tests::failed_launch_does_not_register_a_worker_or_inbox ;;
+            sqlite-runtime-drop)
+              cargo test --locked -p lumen-runtime --test sqlite_runtime_drop -- --exact runtime_drop_releases_sqlite_handles_and_rolls_back_unfinished_work ;;
             *) exit 2 ;;
           esac 2>&1 | tee test-result.log
-          grep -F '3 passed; 0 failed' test-result.log
+          grep -F '1 passed; 0 failed' test-result.log
