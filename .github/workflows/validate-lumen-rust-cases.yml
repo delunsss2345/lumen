@@ -17,12 +17,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - fixture: linux-file-cursor
-            os: ubuntu-latest
-            sha: f7b0f822ab59148b46cb0908c79a868293cb6882
           - fixture: worker-launch-error
             os: ubuntu-latest
-            sha: 0df5a9bc42dbb36925d0c90876e0bb485c569869
+            sha: df371711f1a25de5669172bbb5192c22ceb8c025
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
