@@ -1,4 +1,4 @@
-name: Validate Lumen regression cases
+name: Validate Lumen RustSec check
 
 on:
   push:
@@ -9,41 +9,27 @@ permissions:
   contents: read
 
 jobs:
-  regression:
-    name: ${{ matrix.fixture }}
-    runs-on: ${{ matrix.os }}
+  audit-smoke:
+    runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - fixture: periodic-timer
-            os: ubuntu-latest
-            sha: 9a33c84979f02708a788e6fb853db599a0ad719b
-          - fixture: threadpool-producer-race
-            os: ubuntu-latest
-            sha: d935d7f6295beda557b406bbf0ad559224e8b114
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: ${{ matrix.sha }}
+          ref: c862de5ba8aa068b1c69cba6a9cdb8d496ff3cd7
           persist-credentials: false
-      - name: Verify source and run the one targeted test
-        shell: bash
-        env:
-          EXPECTED_SHA: ${{ matrix.sha }}
-          FIXTURE: ${{ matrix.fixture }}
+      - name: Verify exact source
         run: |
-          set -euo pipefail
-          actual="$(git rev-parse HEAD)"
-          echo "Testing $FIXTURE at $actual"
-          test "$actual" = "$EXPECTED_SHA"
-          cargo --version
-          case "$FIXTURE" in
-            periodic-timer)
-              cargo test --locked -p lumen-timers --lib -- --exact tests::repeating_timers_keep_a_positive_period ;;
-            threadpool-producer-race)
-              cargo test --locked -p lumen-host --lib -- --exact tests::threadpool_keeps_accepted_work_when_producers_race_shutdown ;;
-            *) exit 2 ;;
-          esac 2>&1 | tee test-result.log
-          grep -F '1 passed; 0 failed' test-result.log
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "c862de5ba8aa068b1c69cba6a9cdb8d496ff3cd7"
+      - name: Install the pinned audit CLI
+        working-directory: ${{ runner.temp }}
+        env:
+          CARGO_HOME: ${{ runner.temp }}/lumen-rustsec-cargo
+        run: cargo install --locked --version '=0.23.0' --no-default-features cargo-audit
+      - name: Audit the checked-in Cargo.lock
+        working-directory: ${{ runner.temp }}
+        env:
+          CARGO_HOME: ${{ runner.temp }}/lumen-rustsec-cargo
+        run: |
+          test -f "$GITHUB_WORKSPACE/Cargo.lock"
+          "$CARGO_HOME/bin/cargo-audit" audit --file "$GITHUB_WORKSPACE/Cargo.lock"
