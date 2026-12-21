@@ -742,7 +742,9 @@ mod tests {
             .unwrap();
         let ctx = engine.ctx();
         let global = ctx.global_this();
-        let callback = ctx.get_member(&global, "__testWorkerDispatch").unwrap();
+        let Ok(callback) = ctx.get_member(&global, "__testWorkerDispatch") else {
+            panic!("worker dispatch fixture did not produce a callback");
+        };
         let initial_next = registry(ctx).next;
         let args = [
             Value::from_string("unused.mjs".into()),
