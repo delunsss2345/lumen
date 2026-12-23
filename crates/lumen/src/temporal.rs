@@ -1666,7 +1666,7 @@ fn cal_uses_era(cal: &str) -> bool {
         || cal == "persian"
 }
 
-/// Whether `era` (already lowercased) is an era this calendar defines.
+/// Era identifiers and their aliases are matched case-sensitively.
 fn valid_era(cal: &str, era: &str) -> bool {
     match cal {
         "gregory" => matches!(
@@ -2935,7 +2935,7 @@ fn install_plain_date(it: &mut Interp, ns: &Gc) {
                 Value::Undefined => None,
                 _ => {
                     any = true;
-                    Some(i.to_string(&ev).map_err(unab)?.to_lowercase())
+                    Some(i.to_string(&ev).map_err(unab)?.to_string())
                 }
             };
             let eyv = getm(i, &f, "eraYear")?;
@@ -3850,7 +3850,7 @@ fn read_date_raw_cal(
         let e = getm(i, v, "era")?;
         let e = match e {
             Value::Undefined => None,
-            _ => Some(i.to_string(&e).map_err(unab)?.to_lowercase()),
+            _ => Some(i.to_string(&e).map_err(unab)?.to_string()),
         };
         let ey = getm(i, v, "eraYear")?;
         let ey = match ey {
@@ -4909,7 +4909,7 @@ fn install_plain_datetime(it: &mut Interp, ns: &Gc) {
                 Value::Undefined => None,
                 _ => {
                     any = true;
-                    Some(i.to_string(&ev).map_err(unab)?.to_lowercase())
+                    Some(i.to_string(&ev).map_err(unab)?.to_string())
                 }
             };
             let ey = read_int(i, "eraYear", &mut any)?;
@@ -5386,7 +5386,7 @@ fn install_year_month(it: &mut Interp, ns: &Gc) {
                 Value::Undefined => None,
                 _ => {
                     any = true;
-                    Some(i.to_string(&ev).map_err(unab)?.to_lowercase())
+                    Some(i.to_string(&ev).map_err(unab)?.to_string())
                 }
             };
             let eyv = getm(i, &f, "eraYear")?;
@@ -5748,7 +5748,7 @@ fn install_month_day(it: &mut Interp, ns: &Gc) {
                 Value::Undefined => None,
                 _ => {
                     any = true;
-                    Some(i.to_string(&ev).map_err(unab)?.to_lowercase())
+                    Some(i.to_string(&ev).map_err(unab)?.to_string())
                 }
             };
             let eyv = getm(i, &f, "eraYear")?;
@@ -5898,7 +5898,7 @@ fn install_month_day(it: &mut Interp, ns: &Gc) {
             let ev = getm(i, &f, "era")?;
             let era = match ev {
                 Value::Undefined => None,
-                _ => Some(i.to_string(&ev).map_err(unab)?.to_lowercase()),
+                _ => Some(i.to_string(&ev).map_err(unab)?.to_string()),
             };
             let eyv = getm(i, &f, "eraYear")?;
             let ey = match eyv {
@@ -6370,7 +6370,7 @@ fn to_monthday_cal(
                 let ev = getm(i, v, "era")?;
                 if !matches!(ev, Value::Undefined) {
                     has_year = true;
-                    let e2 = i.to_string(&ev).map_err(unab)?.to_lowercase();
+                    let e2 = i.to_string(&ev).map_err(unab)?.to_string();
                     setm(&snap, "era", Value::str(e2.as_str()));
                 }
                 let eyv = getm(i, v, "eraYear")?;
@@ -6788,7 +6788,7 @@ fn read_relative_to2(i: &mut Interp, opts: &Value) -> Result<Option<RelTo>, Valu
                 let e = getm(i, &v, "era")?;
                 let e = match e {
                     Value::Undefined => None,
-                    _ => Some(i.to_string(&e).map_err(unab)?.to_lowercase()),
+                    _ => Some(i.to_string(&e).map_err(unab)?.to_string()),
                 };
                 let ey = getm(i, &v, "eraYear")?;
                 let ey = match ey {
@@ -9134,7 +9134,7 @@ fn read_dt_bag(
         let e = getm(i, v, "era")?;
         let e = match e {
             Value::Undefined => None,
-            _ => Some(i.to_string(&e).map_err(unab)?.to_lowercase()),
+            _ => Some(i.to_string(&e).map_err(unab)?.to_string()),
         };
         let ey = read_int(i, "eraYear")?;
         (e, ey)
@@ -10117,7 +10117,7 @@ fn install_zoned(it: &mut Interp, ns: &Gc) {
                 Value::Undefined => None,
                 _ => {
                     any = true;
-                    Some(i.to_string(&ev).map_err(unab)?.to_lowercase())
+                    Some(i.to_string(&ev).map_err(unab)?.to_string())
                 }
             };
             let ey = read_int(i, "eraYear", &mut any)?;
