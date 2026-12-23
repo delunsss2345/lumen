@@ -6984,16 +6984,22 @@ impl Interp {
         Ok(out)
     }
 
-    /// OrdinaryHasInstance(C, O): unwrap bound functions to their target, then test whether `C`'s
-    /// `prototype` appears on `O`'s prototype chain.
+    /// OrdinaryHasInstance(C, O): delegate bound functions to the target's `instanceof`;
+    /// otherwise test whether `C`'s `prototype` appears on `O`'s prototype chain.
     pub(crate) fn ordinary_has_instance(&mut self, c: &Value, o: &Value) -> Result<bool, Abrupt> {
         let co = match c {
             Value::Obj(x) if !matches!(x.borrow().call, Callable::None) => x.clone(),
             _ => return Ok(false),
         };
-        if let Callable::Bound(bound) = &co.borrow().call {
-            let target = Value::Obj(bound.target.clone());
-            return self.ordinary_has_instance(&target, o);
+        let target = match &co.borrow().call {
+            Callable::Bound(bound) => Some(Value::Obj(bound.target.clone())),
+            _ => None,
+        };
+        if let Some(target) = target {
+            // The target's @@hasInstance can run user code; don't hold a borrow of C here.
+            return self
+                .instanceof(o, &target)
+                .map(|result| matches!(result, Value::Bool(true)));
         }
         let o_obj = match o {
             Value::Obj(x) => x.clone(),

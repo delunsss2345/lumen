@@ -59,6 +59,11 @@ pub(super) fn install_function_proto(it: &mut Interp) {
         obj.borrow_mut().call = Callable::bound(target, bound_this, bound_args);
         // A bound function is a constructor exactly when its target is.
         obj.borrow_mut().is_constructor = target_is_ctor;
+        if target_is_ctor {
+            // Even with an own .prototype, instanceof must consult the target, not the
+            // wrapper's prototype slot. Keep this receiver off the ordinary-constructor IC.
+            obj.borrow().ic_plain.set(false);
+        }
         obj.borrow_mut()
             .props
             .insert("length", Property::data(Value::Num(l), false, false, true));
