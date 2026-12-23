@@ -9361,17 +9361,34 @@ pub(crate) fn nf_string_split(i: &mut Interp, this: Value, args: &[Value]) -> Re
     match sep_str {
         None => Ok(i.make_array(vec![Value::Str(s)])),
         Some(sep) => {
-            // Splitting on "" yields one piece per UTF-16 code unit (a surrogate pair
-            // becomes its two lone halves).
-            let mut parts: Vec<Value> = if sep.is_empty() {
-                crate::jstr::units(&s)
-                    .into_iter()
+            let smuggled = |c| crate::jstr::smuggled(c).is_some();
+            let parts = if sep.is_empty() {
+                crate::jstr::UnitIter::new(&s)
+                    .take(limit)
                     .map(|u| Value::Str(crate::jstr::unit_lstr(u)))
                     .collect()
+            } else if sep.chars().all(|c| c.len_utf16() == 1)
+                || (!sep.contains(smuggled) && !s.contains(smuggled))
+            {
+                // BMP-only delimiters cannot split a pair. Complete scalars also match
+                // bytewise when neither input uses the engine's surrogate encoding.
+                s.split(sep.as_ref()).take(limit).map(Value::str).collect()
             } else {
-                s.split(sep.as_ref()).map(Value::str).collect()
+                // A delimiter may start or end between the two units of a scalar.
+                let units = i.units_full(&s);
+                let needle = crate::jstr::units(&sep);
+                let mut rest = units.as_slice();
+                let mut parts = Vec::new();
+                while parts.len() < limit {
+                    let Some(pos) = rest.windows(needle.len()).position(|w| w == needle) else {
+                        parts.push(Value::from_string(crate::jstr::from_units(rest)));
+                        break;
+                    };
+                    parts.push(Value::from_string(crate::jstr::from_units(&rest[..pos])));
+                    rest = &rest[pos + needle.len()..];
+                }
+                parts
             };
-            parts.truncate(limit);
             Ok(i.make_array(parts))
         }
     }
