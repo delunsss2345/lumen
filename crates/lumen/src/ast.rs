@@ -108,6 +108,90 @@ pub enum Stmt {
     },
 }
 
+/// Visit each `var` binding pattern in statement order, including loop heads but not
+/// nested functions or classes. Initializers and iteration expressions do not declare vars.
+pub(crate) fn visit_var_patterns(stmt: &Stmt, visit: &mut impl FnMut(&Pattern)) {
+    match stmt {
+        Stmt::ExportDecl(inner) | Stmt::ExportDefault(inner) => visit_var_patterns(inner, visit),
+        Stmt::VarDecl {
+            kind: DeclKind::Var,
+            decls,
+        } => {
+            for (pat, _) in decls {
+                visit(pat);
+            }
+        }
+        Stmt::If { cons, alt, .. } => {
+            visit_var_patterns(cons, visit);
+            if let Some(a) = alt {
+                visit_var_patterns(a, visit);
+            }
+        }
+        Stmt::Block(body) => {
+            for s in body {
+                visit_var_patterns(s, visit);
+            }
+        }
+        Stmt::While { body, .. }
+        | Stmt::DoWhile { body, .. }
+        | Stmt::Labeled { body, .. }
+        | Stmt::With { body, .. } => visit_var_patterns(body, visit),
+        Stmt::For { init, body, .. } => {
+            if let Some(init) = init {
+                if let ForInit::VarDecl {
+                    kind: DeclKind::Var,
+                    decls,
+                } = init.as_ref()
+                {
+                    for (pat, _) in decls {
+                        visit(pat);
+                    }
+                }
+            }
+            visit_var_patterns(body, visit);
+        }
+        Stmt::ForInOf {
+            decl: Some(DeclKind::Var),
+            left,
+            body,
+            ..
+        } => {
+            visit(left);
+            visit_var_patterns(body, visit);
+        }
+        Stmt::ForInOf { body, .. } => visit_var_patterns(body, visit),
+        // A switch is a single block scope, but `var`s in its case bodies still hoist to the
+        // enclosing function/script (only lexical bindings are switch-block-scoped).
+        Stmt::Switch { cases, .. } => {
+            for case in cases {
+                for s in &case.body {
+                    visit_var_patterns(s, visit);
+                }
+            }
+        }
+        Stmt::Try {
+            block,
+            handler,
+            finalizer,
+        } => {
+            for s in block {
+                visit_var_patterns(s, visit);
+            }
+            if let Some((_, h)) = handler.as_deref() {
+                for s in h {
+                    visit_var_patterns(s, visit);
+                }
+            }
+            if let Some(f) = finalizer {
+                for s in f {
+                    visit_var_patterns(s, visit);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ImportDecl {
     pub source: Rc<str>,

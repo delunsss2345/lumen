@@ -10735,6 +10735,26 @@ fn catch_param_lexical_redecl() {
     assert_eq!(run("try{throw 1}catch(e){ let f = 2; } 'ok'"), "ok");
 }
 #[test]
+fn catch_pattern_conflicts_with_hoisted_var_names() {
+    for src in [
+        "try {} catch ([x]) { { var x; } }",
+        "try {} catch ({key: x}) { var x; }",
+        "try {} catch ([, ...xs]) { for (var xs of []) {} }",
+        "try {} catch ({x}) { try {} finally { var {key: x} = {}; } }",
+    ] {
+        assert!(Engine::new().eval(src, false).is_err(), "{src}");
+    }
+
+    for src in [
+        "try {} catch (x) { { var x; } }",
+        "try {} catch ([x]) { { let x; } var y; }",
+        "try {} catch ({x}) { function inner() { var x; } }",
+        "try {} catch ([x]) { class C { static { var x; } } }",
+    ] {
+        assert!(Engine::new().eval(src, false).is_ok(), "{src}");
+    }
+}
+#[test]
 fn numeric_separators() {
     let bad = [
         "1_", "1__2", "1_.5", "1._5", "0x_1", "0x1_", "1_e5", "1e_5", "1e5_", "0_1", "0b_1",

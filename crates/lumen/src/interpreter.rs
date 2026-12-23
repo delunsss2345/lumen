@@ -9883,7 +9883,11 @@ pub(crate) fn collect_hoist_ops(
 ) -> Vec<HoistOp> {
     let mut out = Vec::new();
     for stmt in stmts {
-        collect_hoist_stmt(stmt, &mut out);
+        visit_var_patterns(stmt, &mut |pat| {
+            let mut names = Vec::new();
+            pattern_idents(pat, &mut names);
+            out.extend(names.into_iter().map(HoistOp::Var));
+        });
     }
     // Function declarations are also initialised eagerly (in source order, after var names). An
     // anonymous `export default function(){}` is a HoistableDeclaration too, bound to
@@ -9915,97 +9919,6 @@ pub(crate) fn collect_hoist_ops(
         }
     }
     out
-}
-
-/// Hoist `var` declarations from one statement (function declarations and Annex B promotions are
-/// collected by the later phases). Loop heads declare ordinary vars. Their initializers and
-/// iteration assignments run only when control reaches the loop.
-fn collect_hoist_stmt(stmt: &Stmt, out: &mut Vec<HoistOp>) {
-    match stmt {
-        Stmt::ExportDecl(inner) | Stmt::ExportDefault(inner) => collect_hoist_stmt(inner, out),
-        Stmt::VarDecl {
-            kind: DeclKind::Var,
-            decls,
-        } => {
-            for (pat, _) in decls {
-                let mut names = Vec::new();
-                pattern_idents(pat, &mut names);
-                out.extend(names.into_iter().map(HoistOp::Var));
-            }
-        }
-        Stmt::If { cons, alt, .. } => {
-            collect_hoist_stmt(cons, out);
-            if let Some(a) = alt {
-                collect_hoist_stmt(a, out);
-            }
-        }
-        Stmt::Block(body) => {
-            for s in body {
-                collect_hoist_stmt(s, out);
-            }
-        }
-        Stmt::While { body, .. }
-        | Stmt::DoWhile { body, .. }
-        | Stmt::Labeled { body, .. }
-        | Stmt::With { body, .. } => collect_hoist_stmt(body, out),
-        Stmt::For { init, body, .. } => {
-            if let Some(init) = init {
-                if let ForInit::VarDecl {
-                    kind: DeclKind::Var,
-                    decls,
-                } = init.as_ref()
-                {
-                    for (pat, _) in decls {
-                        let mut names = Vec::new();
-                        pattern_idents(pat, &mut names);
-                        out.extend(names.into_iter().map(HoistOp::Var));
-                    }
-                }
-            }
-            collect_hoist_stmt(body, out);
-        }
-        Stmt::ForInOf {
-            decl: Some(DeclKind::Var),
-            left,
-            body,
-            ..
-        } => {
-            let mut names = Vec::new();
-            pattern_idents(left, &mut names);
-            out.extend(names.into_iter().map(HoistOp::Var));
-            collect_hoist_stmt(body, out);
-        }
-        Stmt::ForInOf { body, .. } => collect_hoist_stmt(body, out),
-        // A switch is a single block scope, but `var`s in its case bodies still hoist to the
-        // enclosing function/script (only lexical bindings are switch-block-scoped).
-        Stmt::Switch { cases, .. } => {
-            for case in cases {
-                for s in &case.body {
-                    collect_hoist_stmt(s, out);
-                }
-            }
-        }
-        Stmt::Try {
-            block,
-            handler,
-            finalizer,
-        } => {
-            for s in block {
-                collect_hoist_stmt(s, out);
-            }
-            if let Some((_, h)) = handler.as_deref() {
-                for s in h {
-                    collect_hoist_stmt(s, out);
-                }
-            }
-            if let Some(f) = finalizer {
-                for s in f {
-                    collect_hoist_stmt(s, out);
-                }
-            }
-        }
-        _ => {}
-    }
 }
 
 /// Annex B.3.3 collection (sloppy mode): a *plain* function declaration in a block/if/label

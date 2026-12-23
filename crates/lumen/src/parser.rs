@@ -1915,13 +1915,13 @@ impl<'a> Parser<'a> {
         self.expect_punct("{")?;
         let block = self.parse_block_body()?;
         let handler = if self.eat_kw("catch") {
+            let mut params = Vec::new();
             let param = if self.eat_punct("(") {
                 let p = self.parse_binding_pattern()?;
                 self.expect_punct(")")?;
                 // A destructuring catch parameter must bind each name only once.
-                let mut names = Vec::new();
-                pattern_names(&p, &mut names);
-                if let Some(dup) = duplicate_name(&names) {
+                pattern_names(&p, &mut params);
+                if let Some(dup) = duplicate_name(&params) {
                     return self.err(format!("duplicate binding '{dup}' in catch parameter"));
                 }
                 Some(p)
@@ -1930,16 +1930,26 @@ impl<'a> Parser<'a> {
             };
             self.expect_punct("{")?;
             let body = self.parse_block_body()?;
-            // A catch parameter name can't be re-declared by a lexical (`let`/`const`/`class`) in the
-            // catch block (a `var` of the same name is allowed — Annex B.3.4).
-            if let Some(p) = &param {
-                let mut params = Vec::new();
-                pattern_names(p, &mut params);
-                let (mut lexical, mut vars) = (Vec::new(), Vec::new());
+            // Only a simple catch identifier may share its name with a var in the body
+            // (Annex B). Lexical declarations directly in the catch block always conflict.
+            if !params.is_empty() {
+                let is_pattern = !matches!(param, Some(Pattern::Ident(_)));
+                let mut conflicts = Vec::new();
                 for s in &body {
-                    collect_top_decl(s, &mut lexical, &mut vars);
+                    if !matches!(
+                        s,
+                        Stmt::VarDecl {
+                            kind: DeclKind::Var,
+                            ..
+                        }
+                    ) {
+                        decl_bound_names(s, &mut conflicts);
+                    }
+                    if is_pattern {
+                        visit_var_patterns(s, &mut |pat| pattern_names(pat, &mut conflicts));
+                    }
                 }
-                if let Some(name) = lexical.iter().find(|n| params.contains(n)) {
+                if let Some(name) = conflicts.iter().find(|n| params.contains(n)) {
                     return self
                         .err_semantic(format!("Identifier '{name}' has already been declared"));
                 }
