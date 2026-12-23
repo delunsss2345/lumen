@@ -13295,6 +13295,42 @@ fn object_define_properties_spec() {
 }
 
 #[test]
+fn object_create_converts_descriptors_as_they_are_read() {
+    assert_eq!(
+        run(r#"
+            const attrs = { value: 9 };
+            const result = Object.create(null, {
+                x: attrs,
+                get y() { attrs.value = 3; return attrs; }
+            });
+            [result.x, result.y, Object.getOwnPropertyDescriptor(result, "x").writable].join(",")
+        "#),
+        "9,3,false"
+    );
+}
+
+#[test]
+fn object_define_properties_validates_all_descriptors_before_defining_any() {
+    assert_eq!(
+        run(r#"
+            const events = [];
+            const target = new Proxy({}, {
+                defineProperty() { events.push("define"); return true; }
+            });
+            try {
+                Object.defineProperties(target, {
+                    a: { get value() { events.push("convert"); return 1; } },
+                    b: 0,
+                    get c() { events.push("late"); return {}; }
+                });
+            } catch (e) { events.push(e.name); }
+            events.join(",")
+        "#),
+        "convert,TypeError"
+    );
+}
+
+#[test]
 fn get_prototype_of_and_error_subclassing() {
     // getPrototypeOf coerces all primitive types.
     assert_eq!(

@@ -1812,7 +1812,7 @@ fn uri_encode(s: &str, keep: &str) -> Option<String> {
 }
 
 /// ObjectDefineProperties(O, Properties): ToObject(Properties), then for each *enumerable* own key
-/// (string or symbol, proxy-aware) collect its descriptor object, then DefinePropertyOrThrow each on
+/// (string or symbol, proxy-aware) convert its descriptor, then DefinePropertyOrThrow each on
 /// O (which may itself be a proxy).
 fn object_define_properties(
     i: &mut Interp,
@@ -1839,8 +1839,8 @@ fn object_define_properties(
             .map(|k| k.to_string())
             .collect()
     };
-    // Collect descriptor objects for enumerable own keys first (so all Gets precede any Defines).
-    let mut descs: Vec<(String, Value)> = Vec::new();
+    // Converting each descriptor can invoke getters; finish it before fetching the next key.
+    let mut descs = Vec::new();
     for key in keys {
         let enumerable = if let Some((t, h)) = proxy_pair(i, &props) {
             let d = proxy_gopd_value(i, &t, &h, &key)?;
@@ -1863,14 +1863,20 @@ fn object_define_properties(
         };
         if enumerable {
             let desc_obj = ab(i.get_member(&props, &key))?;
-            descs.push((key, desc_obj));
+            descs.push((key, ab(build_partial(i, &desc_obj))?));
         }
     }
-    for (key, desc_obj) in descs {
+    for (key, desc) in descs {
+        let input = DescriptorInput::Internal(&desc);
         let ok = if let Some((t, h)) = proxy_pair(i, o) {
-            ab(proxy_define_property(i, &t, &h, &key, &desc_obj))?
+            ab(proxy_define_property_input(i, &t, &h, &key, input))?
         } else {
-            ab(define_own_property(i, o.as_obj().unwrap(), &key, &desc_obj))?
+            ab(define_own_property_input(
+                i,
+                o.as_obj().unwrap(),
+                &key,
+                input,
+            ))?
         };
         if !ok {
             return Err(i.make_error("TypeError", "cannot define property"));
