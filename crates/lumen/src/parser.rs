@@ -17,7 +17,7 @@ pub struct ParseError {
 /// Parse a complete script. `strict` seeds strict mode (e.g. for the strict test262 variant); a
 /// `"use strict"` directive prologue also turns it on.
 pub fn parse_script(src: &str, strict: bool) -> Result<Vec<Stmt>, ParseError> {
-    parse_script_eval(src, strict, false, false, &[])
+    parse_script_eval(src, strict, false, false, false, &[])
 }
 
 /// Parse eval code. Like [`parse_script`], but `allow_new_target` permits a top-level `new.target`
@@ -27,6 +27,7 @@ pub fn parse_script_eval(
     strict: bool,
     allow_new_target: bool,
     allow_super: bool,
+    no_arguments_refs: bool,
     private_names: &[String],
 ) -> Result<Vec<Stmt>, ParseError> {
     #[cfg(target_pointer_width = "64")]
@@ -66,7 +67,7 @@ pub fn parse_script_eval(
         super_call_ok: allow_super,
         in_derived_class: false,
         in_case_clause: false,
-        no_arguments_refs: false,
+        no_arguments_refs,
         proto_dups: Vec::new(),
         last_paren: false,
         single_stmt: false,
@@ -606,6 +607,10 @@ impl<'a> Parser<'a> {
     /// A property shorthand (`{ x }` / `{ x = d }`) binds/references `x`, so the name must be a valid
     /// identifier — not a reserved word (even one spelled with a `\u` escape, which lexes as a keyword).
     fn check_shorthand_ident(&self, name: &str) -> Result<(), ParseError> {
+        if name == "arguments" && self.no_arguments_refs {
+            return self
+                .err("'arguments' is not allowed in a class field initializer or static block");
+        }
         if KEYWORDS.contains(&name) {
             return self.err(format!(
                 "'{name}' is a reserved word and cannot be a shorthand property"
@@ -2713,7 +2718,7 @@ impl<'a> Parser<'a> {
         }
         match self.cur() {
             kind if kind.ident() == Some("arguments") && self.no_arguments_refs => {
-                self.err("'arguments' is not allowed in a class static block")
+                self.err("'arguments' is not allowed in a class field initializer or static block")
             }
             Tok::Num(n) => {
                 let n = *n;
@@ -2965,7 +2970,7 @@ impl<'a> Parser<'a> {
                         super_call_ok: self.super_call_ok,
                         in_derived_class: false,
                         in_case_clause: false,
-                        no_arguments_refs: false,
+                        no_arguments_refs: self.no_arguments_refs,
                         proto_dups: Vec::new(),
                         last_paren: false,
                         single_stmt: false,
@@ -3037,7 +3042,7 @@ impl<'a> Parser<'a> {
                         super_call_ok: self.super_call_ok,
                         in_derived_class: false,
                         in_case_clause: false,
-                        no_arguments_refs: false,
+                        no_arguments_refs: self.no_arguments_refs,
                         proto_dups: Vec::new(),
                         last_paren: false,
                         single_stmt: false,
@@ -5012,6 +5017,7 @@ mod private_name_early_error_tests {
             false,
             false,
             false,
+            false,
             &["#x".into()]
         )
         .is_ok());
@@ -5073,11 +5079,11 @@ mod private_name_early_error_tests {
             "#x in object",
         ] {
             assert!(
-                parse_script_eval(source, false, false, false, &["#x".into()]).is_ok(),
+                parse_script_eval(source, false, false, false, false, &["#x".into()]).is_ok(),
                 "{source}"
             );
             assert!(
-                parse_script_eval(source, false, false, false, &["#other".into()]).is_err(),
+                parse_script_eval(source, false, false, false, false, &["#other".into()]).is_err(),
                 "{source}"
             );
         }

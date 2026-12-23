@@ -4172,11 +4172,30 @@ impl Interp {
         let allow_super = direct
             && (self.peek_binding("%homeobject%", caller_env).is_some()
                 || self.peek_binding("%superproto%", caller_env).is_some());
+        // Field initializers and static blocks reject `arguments` even in direct eval.
+        // Arrows capture this context; an ordinary function's own `arguments` shields it.
+        let no_eval_arguments = direct && {
+            let mut found = false;
+            let mut cur = Some(caller_env.clone());
+            while let Some(sc) = cur {
+                let b = sc.borrow();
+                if b.vars.contains_key("arguments") {
+                    break;
+                }
+                if b.vars.contains_key("%noevalarguments%") {
+                    found = true;
+                    break;
+                }
+                cur = b.parent.clone();
+            }
+            found
+        };
         let body = crate::parser::parse_script_eval(
             code,
             base_strict,
             allow_new_target,
             allow_super,
+            no_eval_arguments,
             &private_names,
         )
         .map_err(|e| self.throw("SyntaxError", e.message))?;
@@ -4207,32 +4226,6 @@ impl Interp {
             if !ok {
                 return Err(self.throw("SyntaxError", "'super' keyword unexpected here"));
             }
-        }
-        // A direct eval from class-field-initializer code may not reference `arguments` (also an
-        // early error, checked before the body runs). The context is *lexical*: an arrow created
-        // in an initializer keeps it, while an ordinary function (whose scope binds `arguments`)
-        // shields it — so walk the caller's scope chain.
-        let in_field_init = direct && {
-            let mut found = false;
-            let mut cur = Some(caller_env.clone());
-            while let Some(sc) = cur {
-                let b = sc.borrow();
-                if b.vars.contains_key("arguments") {
-                    break;
-                }
-                if b.vars.contains_key("%fieldinit%") {
-                    found = true;
-                    break;
-                }
-                cur = b.parent.clone();
-            }
-            found
-        };
-        if in_field_init && stmts_have_arguments_ref(&body) {
-            return Err(self.throw(
-                "SyntaxError",
-                "'arguments' is not allowed in class field initializer code",
-            ));
         }
         let directive_strict = matches!(
             body.first(),
@@ -4903,9 +4896,7 @@ impl Interp {
         for (block, key, init, transforms) in static_els {
             let scope = new_scope(Some(static_env.clone()));
             bind(&scope, "this", ctor_val.clone());
-            if block.is_none() {
-                bind(&scope, "%fieldinit%", Value::Bool(true));
-            }
+            bind(&scope, "%noevalarguments%", Value::Bool(true));
             if let Some(func) = block {
                 // A static block instantiates its declarations like a function body,
                 // including a `using` disposal frame.
@@ -5511,7 +5502,7 @@ impl Interp {
                 bind(&scope, "this", this.clone());
                 // Field-initializer code: a direct eval from here (or from an arrow created
                 // here) may not reference `arguments`.
-                bind(&scope, "%fieldinit%", Value::Bool(true));
+                bind(&scope, "%noevalarguments%", Value::Bool(true));
                 let mut v = match init {
                     Some((class, index)) => {
                         let e = class.members[index].value.as_ref().unwrap();
@@ -7579,11 +7570,6 @@ fn stmts_have_super_prop(stmts: &[Stmt]) -> bool {
         matches!(e, Expr::Member { obj, .. } | Expr::Index { obj, .. }
             if matches!(&**obj, Expr::Super))
     })
-}
-
-/// ContainsArguments: an `arguments` identifier reference (arrow-descending, like `Contains`).
-fn stmts_have_arguments_ref(stmts: &[Stmt]) -> bool {
-    stmts_contain(stmts, |e| matches!(e, Expr::Ident(n) if n == "arguments"))
 }
 
 fn call_args_contain(args: &[ArrayElem], pred: fn(&Expr) -> bool) -> bool {
