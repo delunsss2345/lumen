@@ -9957,7 +9957,9 @@ fn install_string(it: &mut Interp) {
                 }
             }
         }
-        Ok(Value::from_string(out))
+        Ok(Value::from_string(
+            crate::jstr::canonicalize(&out).unwrap_or(out),
+        ))
     });
     it.def_method(&ctor, "fromCodePoint", 1, |i, _this, args| {
         let mut s = String::new();
