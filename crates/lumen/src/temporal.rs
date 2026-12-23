@@ -3883,8 +3883,11 @@ fn read_date_raw_cal(
         _ => Some(to_int(i, &year_f)?),
     };
 
-    // An `era` that isn't one this calendar defines is a RangeError (raised before the required-field
-    // TypeErrors of the resolution below).
+    // Check that the era fields occur together before validating the identifier. Even an
+    // empty era string is present, not an omitted field.
+    if era.is_some() != era_year.is_some() {
+        return Err(i.make_error("TypeError", "era and eraYear must be provided together"));
+    }
     if let Some(e) = &era {
         if !valid_era(cal, e) {
             return Err(i.make_error(
@@ -4120,17 +4123,11 @@ fn read_date_raw_cal(
     // Reconcile year / era+eraYear BEFORE month (a missing year is a TypeError that the spec raises
     // before a month/monthCode conflict). An era, when present, must be valid for the calendar even
     // if a `year` field also supplies the value.
-    let era_iso = if uses_era {
-        match (&era, era_year) {
-            (Some(e), Some(ey)) => Some(
-                cal_era_to_iso(cal, e, ey)
-                    .ok_or_else(|| i.make_error("RangeError", format!("invalid era: {e}")))?,
-            ),
-            (Some(_), None) | (None, Some(_)) => {
-                return Err(i.make_error("TypeError", "era and eraYear must be provided together"))
-            }
-            (None, None) => None,
-        }
+    let era_iso = if let (Some(e), Some(ey)) = (&era, era_year) {
+        Some(
+            cal_era_to_iso(cal, e, ey)
+                .ok_or_else(|| i.make_error("RangeError", format!("invalid era: {e}")))?,
+        )
     } else {
         None
     };
