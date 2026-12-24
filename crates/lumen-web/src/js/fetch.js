@@ -413,6 +413,17 @@ function makeBodyStream(owner) {
 // Only a Request delivered by serve (or a copy derived from it) can
 // carry the one-shot upgrade capability. Headers alone are insufficient.
 const serverConnections = new WeakMap();
+// Undefined is not a Request; null is a valid Request whose unsourced signal
+// has not been observed. Each Request gets its own signal on first access.
+const requestSignals = new WeakMap();
+function requestSignal(request) {
+  const current = requestSignals.get(request);
+  if (current === undefined) throw new TypeError("Invalid Request receiver");
+  if (current !== null) return current;
+  const signal = new AbortSignal(kSignalCreate);
+  requestSignals.set(request, signal);
+  return signal;
+}
 class Request {
   constructor(input, init = {}) {
     uncloneableObjects.add(this);
@@ -433,7 +444,7 @@ class Request {
         this._bodyBytes = input._bodyBytes;
         this[kSourceStream] = input[kSourceStream];
       }
-      if (signal === undefined) sourceSignal = input.signal;
+      if (signal === undefined) sourceSignal = requestSignal(input);
     } else {
       this.url = new URL(String(input)).href;
       this.method = init.method ? String(init.method).toUpperCase() : "GET";
@@ -482,7 +493,7 @@ class Request {
     ) {
       throw new TypeError(`${this.method} request cannot have a body`);
     }
-    this.signal = abortSignals.has(sourceSignal) ? followAbortSignal(sourceSignal) : sourceSignal ?? null;
+    requestSignals.set(this, sourceSignal == null ? null : followAbortSignal(sourceSignal));
     this[kConsumed] = false;
     const source = input instanceof Request ? input : init instanceof Request ? init : null;
     const conn = source && serverConnections.get(source);
@@ -491,6 +502,7 @@ class Request {
       serverConnections.set(this, conn);
     }
   }
+  get signal() { return requestSignal(this); }
   get duplex() {
     if (!(this instanceof Request)) throw new TypeError("Invalid Request receiver");
     return "half";
@@ -515,11 +527,12 @@ class Request {
       credentials: this[kCredentials],
       headers: this.headers,
       body: this._bodyBytes,
-      signal: this.signal,
+      signal: requestSignal(this),
       integrity: this[kIntegrity],
     });
   }
 }
+Object.defineProperty(Request.prototype, "signal", { enumerable: true });
 Object.defineProperty(Request.prototype, "duplex", { enumerable: true });
 bodyMixin(Request.prototype);
 
@@ -629,7 +642,8 @@ function fetch(input, init = {}) {
       return;
     }
     const dispatcher = init?.dispatcher;
-    const signal = request.signal;
+    // No observer can abort this private Request when no source was supplied.
+    const signal = requestSignals.get(request);
     if (signal && signal.aborted) {
       reject(signal.reason || new DOMException("The operation was aborted", "AbortError"));
       return;
