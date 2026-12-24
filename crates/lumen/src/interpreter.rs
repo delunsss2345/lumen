@@ -9867,16 +9867,14 @@ impl Interp {
     pub(crate) fn hoist_fn_body(&mut self, func: &Rc<Function>, scope: &Env) {
         let strict = self.strict;
         let make_plan = || {
-            // These names only affect sloppy Annex B promotion. Derive them once with the
-            // plan, not on every activation that replays it. "arguments" blocks promotion
-            // in ordinary functions, while arrows inherit their enclosing binding.
-            let mut blocked = Vec::new();
-            if !strict {
-                blocked = param_bound_names(&func.params);
-                if !func.is_arrow {
-                    blocked.push("arguments".to_string());
-                }
-            }
+            // Annex B consults the formal parameter names, not the bindings installed for
+            // them. An implicit arguments object does not block the declaration-time copy
+            // of a block function named "arguments"; only an explicit formal does.
+            let blocked = if strict {
+                Vec::new()
+            } else {
+                param_bound_names(&func.params)
+            };
             collect_hoist_ops(&func.body, strict, &blocked)
         };
         let cached = func.hoist.get_or_init(|| (strict, Rc::new(make_plan())));
