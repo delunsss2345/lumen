@@ -4476,18 +4476,20 @@ impl Interp {
                 } else {
                     self.create_global_var_binding(name);
                 }
-            } else if is_func(name) {
-                var_env.borrow_mut().vars.insert(name.clone(), {
-                    let mut b = Binding::data(value, true, true);
-                    b.deletable = true;
-                    b
-                });
-            } else if !var_env.borrow().vars.contains_key(name.as_str()) {
-                var_env.borrow_mut().vars.insert(name.clone(), {
-                    let mut b = Binding::data(Value::Undefined, true, true);
-                    b.deletable = true;
-                    b
-                });
+            } else {
+                let mut env = var_env.borrow_mut();
+                if let Some(existing) = env.vars.get_mut(name) {
+                    if is_func(name) {
+                        // SetMutableBinding: keep the original binding attributes, including
+                        // a parameter or ordinary var's non-deletable flag.
+                        existing.value = value;
+                    }
+                } else {
+                    // Only bindings created by eval are deletable.
+                    let mut binding = Binding::data(value, true, true);
+                    binding.deletable = true;
+                    env.vars.insert(name.clone(), binding);
+                }
             }
         }
         // The probe scope sits in every hoisted function's closure chain; empty it so their
