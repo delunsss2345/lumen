@@ -21,6 +21,8 @@
 
 mod frontmatter;
 mod report;
+#[cfg(windows)]
+mod windows;
 
 use frontmatter::{Frontmatter, Phase};
 use lumen::{Completion, Engine};
@@ -28,6 +30,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::VecDeque;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -102,9 +105,9 @@ unsafe impl GlobalAlloc for CapAlloc {
 #[global_allocator]
 static ALLOC: CapAlloc = CapAlloc;
 
-/// Per-worker address-space ceiling (passed to `ulimit -v`, in KiB) so a runaway allocation makes
-/// `malloc` fail (the worker aborts and is recorded as a crash) instead of eating all RAM. Enforced
-/// on Linux; macOS may not honor RLIMIT_AS, so lumen's in-engine caps are the primary defense.
+/// Per-worker memory ceiling: address space on Linux (`ulimit -v`), committed
+/// virtual memory on Windows (a Job object), both in KiB. macOS may not honor
+/// RLIMIT_AS, so the counting allocator above remains essential.
 const WORKER_AS_LIMIT_KIB: u64 = 2 * 1024 * 1024; // 2 GiB
 
 /// Wall-clock budget for one worker (a whole chunk). A normal chunk finishes in well under a
@@ -271,6 +274,7 @@ fn acquire_instance_lock() -> Result<InstanceLock, u32> {
 }
 
 /// Whether `pid` is a live process (via `kill -0`, which needs no libc binding).
+#[cfg(unix)]
 fn pid_alive(pid: u32) -> bool {
     std::process::Command::new("kill")
         .arg("-0")
@@ -279,6 +283,63 @@ fn pid_alive(pid: u32) -> bool {
         .status()
         .map(|st| st.success())
         .unwrap_or(false)
+}
+
+#[cfg(windows)]
+fn pid_alive(pid: u32) -> bool {
+    windows::pid_alive(pid)
+}
+
+struct Worker {
+    child: Child,
+    #[cfg(windows)]
+    _job: windows::WorkerJob,
+}
+
+#[cfg(unix)]
+fn spawn_worker(
+    self_exe: &Path,
+    root: &str,
+    paths_file: &str,
+    out_file: &Path,
+    lo: usize,
+    hi: usize,
+) -> std::io::Result<Worker> {
+    // Preserve the Unix address-space guard and its macOS fallback.
+    let worker_cmd = format!(
+        "ulimit -v {limit} 2>/dev/null; exec {exe} --worker {root} {paths} {out} {lo} {hi}",
+        limit = WORKER_AS_LIMIT_KIB,
+        exe = shell_quote(&self_exe.to_string_lossy()),
+        root = shell_quote(root),
+        paths = shell_quote(paths_file),
+        out = shell_quote(&out_file.to_string_lossy()),
+    );
+    let child = Command::new("/bin/sh").arg("-c").arg(worker_cmd).spawn()?;
+    Ok(Worker { child })
+}
+
+#[cfg(windows)]
+fn spawn_worker(
+    self_exe: &Path,
+    root: &str,
+    paths_file: &str,
+    out_file: &Path,
+    lo: usize,
+    hi: usize,
+) -> std::io::Result<Worker> {
+    // Workers wait on their stdin before processing tests. Associate the child with
+    // a parent-owned Job object before opening that gate: no unbounded worker or
+    // orphan can race ahead of setup.
+    let mut command = Command::new(self_exe);
+    command
+        .arg("--worker")
+        .arg(root)
+        .arg(paths_file)
+        .arg(out_file)
+        .arg(lo.to_string())
+        .arg(hi.to_string());
+    let (child, job) = windows::spawn_guarded(&mut command, WORKER_AS_LIMIT_KIB as usize * 1024)?;
+    Ok(Worker { child, _job: job })
 }
 
 fn run_isolated(root: &Path, files: &[PathBuf]) -> Vec<(String, Outcome)> {
@@ -382,24 +443,11 @@ fn worker_loop(
             None => return,
         };
         let out_file = unique_tmp("out");
-        // Launch the worker under `ulimit -v` so a runaway allocation hits the address-space limit
-        // (malloc fails → worker aborts → recorded as a crash) rather than exhausting system RAM.
-        let worker_cmd = format!(
-            "ulimit -v {limit} 2>/dev/null; exec {exe} --worker {root} {paths} {out} {lo} {hi}",
-            limit = WORKER_AS_LIMIT_KIB,
-            exe = shell_quote(&self_exe.to_string_lossy()),
-            root = shell_quote(root),
-            paths = shell_quote(paths_file),
-            out = shell_quote(&out_file.to_string_lossy()),
-        );
         // Spawn the worker and wait with a deadline; kill it if it blows the time budget.
         let mut timed_out = false;
-        let status = match std::process::Command::new("/bin/sh")
-            .arg("-c")
-            .arg(&worker_cmd)
-            .spawn()
-        {
-            Ok(mut child) => {
+        let status = match spawn_worker(self_exe, root, paths_file, &out_file, lo, hi) {
+            Ok(mut worker) => {
+                let child = &mut worker.child;
                 // The deadline is per-*test*, not per-chunk: it resets whenever the worker writes a
                 // new result (the out file grows). So a chunk of merely-slow tests keeps running as
                 // long as each finishes within CHUNK_TIMEOUT; only a genuinely stuck (e.g. infinite-
@@ -427,7 +475,20 @@ fn worker_loop(
                     }
                 }
             }
-            Err(e) => Err(e),
+            Err(e) => {
+                // In particular, failure to configure/assign a Windows Job means
+                // isolation could not be established. Do not launch an unbounded
+                // fallback or report thousands of unexecuted tests as failures.
+                #[cfg(windows)]
+                {
+                    eprintln!("error: could not start isolated test262 worker: {e}");
+                    std::process::exit(2);
+                }
+                #[cfg(unix)]
+                {
+                    Err(e)
+                }
+            }
         };
 
         let mut recorded = std::collections::HashSet::new();
@@ -488,16 +549,24 @@ fn worker_loop(
 }
 
 fn run_worker(argv: &[String]) {
-    // Die with the parent: an interrupted orchestrator (Ctrl-C, kill, tool timeout) must not
-    // leave workers running — orphans from successive runs stack up and exhaust RAM. When the
-    // parent disappears we get reparented (parent id changes), which this watchdog polls for.
-    let parent = std::os::unix::process::parent_id();
-    std::thread::spawn(move || loop {
-        if std::os::unix::process::parent_id() != parent {
-            std::process::exit(0);
-        }
-        std::thread::sleep(Duration::from_millis(300));
-    });
+    // Windows parent owns a non-inheritable Job handle, which terminates every
+    // assigned worker when the parent dies. Before assignment, the worker must
+    // await its start byte (EOF instead means the parent has disappeared).
+    #[cfg(windows)]
+    windows::await_start();
+    #[cfg(unix)]
+    {
+        // Die with the parent: an interrupted orchestrator (Ctrl-C, kill, tool timeout) must not
+        // leave workers running — orphans from successive runs stack up and exhaust RAM. When the
+        // parent disappears we get reparented (parent id changes), which this watchdog polls for.
+        let parent = std::os::unix::process::parent_id();
+        std::thread::spawn(move || loop {
+            if std::os::unix::process::parent_id() != parent {
+                std::process::exit(0);
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        });
+    }
     // Run on a thread with a large stack: a tree-walker (and especially generators/async, which
     // add frames) needs headroom for legitimately deep — but depth-bounded — recursion. The child's
     // 8 MiB main-thread stack is not enough.
@@ -560,6 +629,7 @@ fn decode_line(line: &str) -> Option<(usize, Outcome)> {
 }
 
 /// POSIX single-quote a string so it survives `/bin/sh -c` as one argument.
+#[cfg(unix)]
 fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }

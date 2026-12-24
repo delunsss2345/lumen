@@ -55,5 +55,6 @@ jobs:
           & "$root\bin\openssl.exe" version
           "OPENSSL_DIR=$root" >> $env:GITHUB_ENV
           "$root\bin" >> $env:GITHUB_PATH
+      - run: cargo test --locked -p test262-runner
       - run: cargo test --locked -p lumen-tls
       - run: cargo test --locked -p lumen-runtime --test embedding --test tls_server --test http2_secure_client

@@ -445,6 +445,21 @@ scripts/run-test262.sh      # run it (see crates/test262-runner for env knobs)
 LUMEN_TIER=jit scripts/run-test262.sh    # same suite against the compiled tiers
 ```
 
+The shell helpers above are for Unix hosts. On Windows, build the runner
+directly and use an existing tc39/test262 checkout. For example, in PowerShell
+from the repository root:
+
+```powershell
+$env:TEST262 = "C:\path\to\test262"
+cargo run --release -p test262-runner -- built-ins/Array
+```
+
+Workers use a Windows Job object to cap committed memory at 2 GiB per process
+and to terminate when the orchestrator exits. If the job cannot be configured
+or the worker cannot join it (for example, due to an incompatible enclosing
+job), the runner stops with an error rather than running without the safeguards.
+The runner's counting allocator and per-test watchdog remain enabled.
+
 The execution tiers are also held together by a differential fuzzer: every generated program
 runs in all three tiers, which must agree on the completion value, thrown errors, the
 observable side-effect trace, and final global state. Divergences are delta-minimized into a
