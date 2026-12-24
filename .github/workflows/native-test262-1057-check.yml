@@ -1,0 +1,97 @@
+name: Native Test262 Windows verification
+on:
+  push:
+    branches: [verify/native-test262-1057-dec24]
+permissions:
+  contents: read
+concurrency:
+  group: native-test262-1057-dec24
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+      - name: Native Rust toolchain and exact release build
+        shell: pwsh
+        run: |
+          rustc -Vv
+          if ($LASTEXITCODE -ne 0) { throw 'Rust unavailable' }
+          cargo build --release --locked -p test262-runner
+          if ($LASTEXITCODE -ne 0) { throw 'Native release build failed' }
+      - name: Portable process lifecycle tests
+        shell: pwsh
+        run: |
+          cargo test --release --locked -p test262-runner --test process_lifecycle
+          if ($LASTEXITCODE -ne 0) { throw 'Process lifecycle tests failed' }
+      - name: Official Test262 Math.abs
+        shell: pwsh
+        run: |
+          $revision = '3bdf15a6e251c469fea90cc613486b84272785a7'
+          Invoke-WebRequest "https://codeload.github.com/tc39/test262/tar.gz/$revision" -OutFile "$env:RUNNER_TEMP/test262.tar.gz"
+          tar -xf "$env:RUNNER_TEMP/test262.tar.gz" -C "$env:RUNNER_TEMP" "test262-$revision/harness" "test262-$revision/test/built-ins/Math/abs"
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot extract pinned harness/suite' }
+          $env:TEST262 = "$env:RUNNER_TEMP/test262-$revision"
+          $env:T262_WORKERS = '1'
+          $report = & .\target\release\test262-runner.exe built-ins/Math/abs | Tee-Object -Variable summary
+          $report | Write-Host
+          if ($LASTEXITCODE -ne 0 -or ($summary -join "`n") -notmatch '\(8/8\)') { throw 'Expected eight passing official Math.abs tests' }
+          $json = Get-Content 'test262-report/summary.json' -Raw
+          Write-Host $json
+      - name: Hard-stop parent and verify worker exit plus lock recovery
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path .\target\release\test262-runner.exe).Path
+          $fixture = Join-Path $env:RUNNER_TEMP 'test262 parent lifecycle with spaces'
+          New-Item -ItemType Directory -Force "$fixture/test", "$fixture/harness" | Out-Null
+          Set-Content -LiteralPath "$fixture/test/a-pass.js" '1 + 1;'
+          Set-Content -LiteralPath "$fixture/test/b-hang.js" 'while (true) {}'
+          $env:TEST262 = $fixture
+          $env:TMP = $fixture
+          $env:TEMP = $fixture
+          $env:T262_WORKERS = '1'
+          $env:T262_TIMEOUT_SECS = '120'
+          $parent = $null
+          $worker = $null
+          $second = $null
+          $third = $null
+          try {
+            $parent = Start-Process -FilePath $exe -ArgumentList 'a-pass.js','b-hang.js' -WorkingDirectory $fixture -PassThru -RedirectStandardOutput "$fixture/parent.log" -RedirectStandardError "$fixture/parent.err"
+            $deadline = [DateTime]::UtcNow.AddSeconds(20)
+            do {
+              if ($parent.HasExited) { throw 'Parent unexpectedly exited' }
+              $outputs = Get-ChildItem -LiteralPath $fixture -Filter "t262_$($parent.Id)_out_*"
+              $progress = @($outputs | Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -match '^0\tP\t' })
+              if ($progress.Count -gt 0) { break }
+              Start-Sleep -Milliseconds 100
+            } while ([DateTime]::UtcNow -lt $deadline)
+            if ($progress.Count -eq 0) { throw 'No positive worker progress before interrupting parent' }
+            $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($parent.Id)" | Where-Object { $_.Name -eq 'test262-runner.exe' })
+            if ($children.Count -ne 1) { throw "Expected one direct runner child, found $($children.Count)" }
+            $worker = Get-Process -Id $children[0].ProcessId
+            $null = $worker.Handle
+            Write-Host "Parent PID=$($parent.Id); live direct worker PID=$($worker.Id)"
+            $second = Start-Process -FilePath $exe -ArgumentList 'a-pass.js' -WorkingDirectory $fixture -PassThru -RedirectStandardOutput "$fixture/second.log" -RedirectStandardError "$fixture/second.err"
+            if (!$second.WaitForExit(10000) -or $second.ExitCode -ne 3) { throw 'Live instance lock did not reject second runner' }
+            Get-Content "$fixture/second.err"
+            $parent.Kill()
+            if (!$parent.WaitForExit(5000)) { throw 'Could not interrupt parent' }
+            if (!$worker.WaitForExit(5000)) { throw 'Orphan worker persisted after parent termination' }
+            Write-Host 'PASS: interrupted parent and worker both exited; concurrent runner rejected'
+            $third = Start-Process -FilePath $exe -ArgumentList 'a-pass.js' -WorkingDirectory $fixture -PassThru -RedirectStandardOutput "$fixture/recovery.log" -RedirectStandardError "$fixture/recovery.err"
+            if (!$third.WaitForExit(10000) -or $third.ExitCode -ne 0) { throw 'Stale lock not recovered' }
+            $recovery = Get-Content "$fixture/recovery.log" -Raw
+            Write-Host $recovery
+            if ($recovery -notmatch '\(1/1\)') { throw 'Recovered runner did not complete test' }
+            Write-Host 'PASS: stale instance lock recovered'
+          } finally {
+            foreach ($proc in @($third, $second, $parent, $worker)) {
+              if ($null -ne $proc -and !$proc.HasExited) {
+                $proc.Kill()
+                $null = $proc.WaitForExit(5000)
+              }
+            }
+          }
