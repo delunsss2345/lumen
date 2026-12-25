@@ -6,14 +6,11 @@ pub fn number_symbols(lang: &str, region: &str) -> (&'static str, &'static str, 
     // (decimal, group, (primary_group, secondary_group))
     match (lang, region) {
         ("en", "CH") => (".", "'", (3, 3)),
-        ("fr", "CH") => (",", "'", (3, 3)),
-        ("de", "AT") | ("pt", "CV") | ("en", "FI" | "SE") => (",", "\u{a0}", (3, 3)),
+        ("de", "AT") | ("en", "FI" | "SE") => (",", "\u{a0}", (3, 3)),
         ("en", "FR") => (",", "\u{202f}", (3, 3)),
-        ("en", "AT" | "BE" | "DE" | "DK" | "IT" | "NL" | "PL" | "SI") => (",", ".", (3, 3)),
+        ("en", "BE" | "DE" | "DK" | "IT" | "NL" | "PL" | "SI") => (",", ".", (3, 3)),
         ("en", "IN") | ("hi", _) | ("bn", "IN") | ("ta", "IN") => (".", ",", (3, 2)),
-        // Regional separators that differ from the language's (CLDR). Left out: the European en-*
-        // regions except en-AT (their currency keeps the English pair), and de-AT (its currency
-        // already matches Node). One pair per region.
+        // Regional separators for decimal numbers. Currency overrides live in NumberFormat.
         ("de", "CH" | "LI") | ("it", "CH") => (".", "'", (3, 3)),
         ("fr", "CH") => (",", "'", (3, 3)),
         // Comma decimal, no-break group: en-ZA, fr-CA, es-CR and the Portuguese regions below.
@@ -49,6 +46,60 @@ pub fn number_symbols(lang: &str, region: &str) -> (&'static str, &'static str, 
         ("pt", _) => (",", ".", (3, 3)),
         // English, Japanese, Chinese, Korean, and the default: "." decimal, "," group, 3;3.
         _ => (".", ",", (3, 3)),
+    }
+}
+
+/// Whether a Spanish region follows Latin American conventions (CLDR parent locale es-419) instead
+/// of those of Spain.
+fn latin_american_spanish(region: &str) -> bool {
+    matches!(
+        region,
+        "419"
+            | "AR"
+            | "BO"
+            | "BR"
+            | "BZ"
+            | "CL"
+            | "CO"
+            | "CR"
+            | "CU"
+            | "DO"
+            | "EC"
+            | "GT"
+            | "HN"
+            | "MX"
+            | "NI"
+            | "PA"
+            | "PE"
+            | "PR"
+            | "PY"
+            | "SV"
+            | "US"
+            | "UY"
+            | "VE"
+    )
+}
+
+/// CLDR `minimumGroupingDigits`: how many digits must come before the first separator. With 2,
+/// 1234 is not grouped and 12345 is.
+pub fn minimum_grouping_digits(lang: &str, region: &str) -> usize {
+    match (lang, region) {
+        ("es", r) if !latin_american_spanish(r) => 2,
+        ("it", _) => 2,
+        ("pl", _) | ("pt", "PT") => 2,
+        _ => 1,
+    }
+}
+
+/// Whether the currency symbol follows the amount (with a NBSP) in this locale.
+pub fn currency_symbol_after(lang: &str, region: &str) -> bool {
+    match lang {
+        "en" => matches!(region, "DK" | "SE" | "PL"),
+        "de" => region != "AT",
+        "fr" | "fi" | "sv" | "cs" | "sk" | "hu" | "pl" | "ru" | "pt" => true,
+        "es" => !latin_american_spanish(region),
+        "it" => region != "CH",
+        _ => false,
     }
 }
 
