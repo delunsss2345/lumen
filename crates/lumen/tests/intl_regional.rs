@@ -71,3 +71,34 @@ fn rounded_units_and_trailing_zeros() {
         "1|-1|1.50|1|1E0 метр|2E0 метра|1E3 метров",
     );
 }
+
+#[test]
+fn numbering_system_affixes_and_ranges() {
+    check(
+        r#"const percent = { style: 'percent' }, scientific = { notation: 'scientific' };
+        const out = [];
+        for (const [locale, options, value] of [
+            ['ar', {}, 1234], ['ar-u-nu-arab', {}, 1234], ['ar-u-nu-arab', percent, 0.5],
+            ['ar-u-nu-arab', {style:'currency',currency:'EUR',maximumFractionDigits:0}, 5],
+            ['ar', {style:'unit',unit:'meter',notation:'compact'}, 1000],
+            ['ar-u-nu-arabext', scientific, 10000], ['ckb', scientific, 10000],
+            ['en-u-nu-arab', scientific, 10000], ['en-u-nu-arab', {}, 0.5],
+            ['de-u-nu-arab', {}, 0.5], ['bn-u-nu-beng', {}, 5], ['fa-u-nu-arabext', {}, 5],
+            ['tr', percent, 0.5], ['eu', percent, 0.5], ['fa', percent, 0.5],
+            ['de', {style:'percent',notation:'compact'}, 12345]
+        ]) {
+            const nf = new Intl.NumberFormat(locale, options);
+            const text = nf.format(value);
+            if (nf.formatToParts(value).map(p=>p.value).join('') !== text) throw Error(locale + ' parts: ' + text);
+            out.push(text);
+        }
+        for (const [l,a,b] of [['de',5,5],['fr',5,5],['ja',5,5],['ja',5,6],['ko',5,6]]) {
+            const nf = new Intl.NumberFormat(l);
+            const text = nf.formatRange(a,b);
+            if (nf.formatRangeToParts(a,b).map(p=>p.value).join('') !== text) throw Error(l + ' range');
+            out.push(text);
+        }
+        out.join('|')"#,
+        "1,234|١٬٢٣٤|٥٠٪\u{61c}|\u{200f}٥ €|1 ألف متر|۱×۱۰^۴|١اس٤|١اس٤|٠٫٥|٠٫٥|৫|۵|%50|% 50|۵۰٪|1,2 Mio. %|≈5|≃5|約5|5～6|5~6",
+    );
+}

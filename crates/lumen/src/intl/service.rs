@@ -41,7 +41,7 @@ pub fn formatting_language(lang: &str) -> bool {
 /// NumberFormat also formats Swahili, whose number symbols match the English defaults and whose
 /// compact patterns come from CLDR.
 pub fn number_format_language(lang: &str) -> bool {
-    lang == "sw" || formatting_language(lang)
+    matches!(lang, "sw" | "tr" | "eu" | "bn" | "fa") || formatting_language(lang)
 }
 
 pub fn collation_language(lang: &str) -> bool {
@@ -152,8 +152,11 @@ pub fn resolve_matching_nu(
             .find(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_uppercase()))
             .unwrap_or("");
         match lang {
-            "ar" if !matches!(region, "DZ" | "MA" | "TN" | "LY" | "EH" | "MR") => "arab",
+            "ar" if !matches!(region, "" | "AE" | "DZ" | "MA" | "TN" | "LY" | "EH" | "MR") => {
+                "arab"
+            }
             "ckb" => "arab",
+            "bn" => "beng",
             "fa" | "ps" => "arabext",
             _ => "latn",
         }

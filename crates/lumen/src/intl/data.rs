@@ -96,6 +96,7 @@ pub fn currency_symbol_after(lang: &str, region: &str) -> bool {
     match lang {
         "en" => matches!(region, "DK" | "SE" | "PL"),
         "de" => region != "AT",
+        "ar" => true,
         "fr" | "fi" | "sv" | "cs" | "sk" | "hu" | "pl" | "ru" | "pt" => true,
         "es" => !latin_american_spanish(region),
         "it" => region != "CH",
