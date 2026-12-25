@@ -149,7 +149,7 @@ pub(super) fn install_reflect(it: &mut Interp) {
         };
         // Spec [[OwnPropertyKeys]] order: array-index keys ascending, then string keys (insertion
         // order), then symbol keys (insertion order) — exactly what `ordered_keys` produces.
-        let ordered = o.borrow().props.ordered_keys();
+        let ordered = reflected_keys(&o);
         for k in ordered {
             if Interp::is_sym_key(&k) {
                 if let Some(s) = i.sym_from_key(&k) {

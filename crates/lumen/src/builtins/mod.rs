@@ -765,6 +765,10 @@ fn own_property_record(i: &mut Interp, o: &Gc, key: &str) -> Result<Option<Prope
         }
     }
     let prop = o.borrow().props.get(key).cloned();
+    if prop.is_none() && matches!(key, "arguments" | "caller") && legacy_function(o) {
+        let value = ab(i.get_member(&Value::Obj(o.clone()), key))?;
+        return Ok(Some(Property::data(value, false, false, false)));
+    }
     Ok(prop)
 }
 
@@ -3977,10 +3981,7 @@ fn install_object(it: &mut Interp) {
             return Ok(i.make_array(keys));
         }
         // Spec order: array-index keys ascending, then other string keys in insertion order.
-        let keys: Vec<Value> = o
-            .borrow()
-            .props
-            .ordered_keys()
+        let keys: Vec<Value> = reflected_keys(&o)
             .into_iter()
             .filter(|k| !Interp::is_sym_key(k) && !Interp::is_private_key(k))
             .map(|k| Value::Str(k.into()))
@@ -4313,7 +4314,7 @@ pub(crate) fn has_own_property(i: &mut Interp, o: &Gc, key: &str) -> Result<bool
         }
     }
     let has = o.borrow().props.contains(key);
-    Ok(has)
+    Ok(has || (matches!(key, "arguments" | "caller") && legacy_function(o)))
 }
 
 /// TestIntegrityLevel: extensibility plus per-key configurability (and, for frozen, data-property
@@ -7994,6 +7995,29 @@ fn iterator_zip(i: &mut Interp, a: &[Value], keyed: bool) -> Result<Value, Value
     Ok(Value::Obj(obj))
 }
 
+// Sloppy functions expose two non-enumerable legacy properties. Their live values
+// come from the activation stack, so storing ordinary values would mask those reads.
+fn legacy_function(o: &Gc) -> bool {
+    matches!(&o.borrow().call, Callable::User(user)
+        if !user.func.is_strict && !user.func.is_arrow && !user.func.is_method
+            && !user.func.is_generator && !user.func.is_async)
+}
+
+fn reflected_keys(o: &Gc) -> Vec<Rc<str>> {
+    let mut keys = o.borrow().props.ordered_keys();
+    if legacy_function(o) {
+        if let Some(pos) = keys.iter().position(|k| &**k == "prototype") {
+            let missing: Vec<_> = ["arguments", "caller"]
+                .into_iter()
+                .filter(|k| !o.borrow().props.contains(k))
+                .map(Rc::from)
+                .collect();
+            keys.splice(pos..pos, missing);
+        }
+    }
+    keys
+}
+
 /// Snapshot the keys of a non-proxy object, including the virtual integer indices of a typed
 /// array. Keep only the initial bounds, not the element values: user code can resize the buffer
 /// between copying two keys. Stored keys are already ordered (indices, strings, then symbols).
@@ -8002,7 +8026,7 @@ pub(crate) fn untrapped_own_keys(
     o: &Gc,
     ta: Option<&TaInfo>,
 ) -> impl Iterator<Item = Rc<str>> {
-    let mut stored = o.borrow().props.ordered_keys();
+    let mut stored = reflected_keys(o);
     let len = ta.map_or(0, |info| {
         stored.retain(|k| i.canonical_numeric_index(k).is_none());
         i.ta_len(info).unwrap_or(0)
