@@ -135,14 +135,19 @@ function structuredClone(value, options = {}) {
       throw new DOMException("value could not be cloned", "DataCloneError");
     }
     if (v === null || typeof v !== "object") return v;
-    if (uncloneableObjects.has(v)) {
+    if (__encoding.isProxy(v) || uncloneableObjects.has(v)) {
       throw new DOMException("Platform object cannot be cloned", "DataCloneError");
     }
     if (seen.has(v)) return seen.get(v);
-    if (v instanceof Date) return new Date(v.getTime());
-    if (v instanceof RegExp) return new RegExp(v.source, v.flags);
-    if (v instanceof Promise) {
-      throw new DOMException("a Promise cannot be cloned", "DataCloneError");
+    const primitive = __encoding.wrapperPrimitive(v);
+    if (typeof primitive === "symbol" || v instanceof Promise || v instanceof WeakMap || v instanceof WeakSet) {
+      throw new DOMException("value could not be cloned", "DataCloneError");
+    }
+    if (primitive !== undefined || v instanceof Date || v instanceof RegExp) {
+      const copy = primitive !== undefined ? Object(primitive)
+        : v instanceof Date ? new Date(Date.prototype.getTime.call(v)) : new RegExp(v.source, v.flags);
+      seen.set(v, copy);
+      return copy;
     }
     if (v instanceof ArrayBuffer) {
       const c = v.slice(0);
@@ -175,17 +180,20 @@ function structuredClone(value, options = {}) {
       const e = new ctor(v.message);
       e.name = v.name;
       seen.set(v, e);
+      const cause = Object.getOwnPropertyDescriptor(v, "cause");
+      if (cause && Object.hasOwn(cause, "value")) {
+        Object.defineProperty(e, "cause", { value: clone(cause.value), configurable: true, writable: true });
+      }
       return e;
     }
-    if (Array.isArray(v)) {
-      const a = [];
-      seen.set(v, a);
-      for (let i = 0; i < v.length; i++) if (i in v) a[i] = clone(v[i]);
-      return a;
-    }
-    const o = {};
+    const o = Array.isArray(v) ? new Array(v.length) : {};
     seen.set(v, o);
-    for (const k of Object.keys(v)) o[k] = clone(v[k]);
+    for (const key of Object.keys(v)) {
+      if (!Object.hasOwn(v, key)) continue;
+      Object.defineProperty(o, key, {
+        value: clone(v[key]), enumerable: true, writable: true, configurable: true,
+      });
+    }
     return o;
   };
   // A failed clone must leave all of the sender's buffers attached.

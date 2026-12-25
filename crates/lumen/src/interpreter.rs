@@ -2513,6 +2513,19 @@ impl Interp {
             .is_some_and(|ptr| self.proxies.contains_key(&ptr))
     }
 
+    /// Read wrapper data without calling user-defined valueOf or toStringTag.
+    pub fn wrapper_primitive(&self, v: &Value) -> Option<Value> {
+        let Value::Obj(o) = v else { return None };
+        Some(match &o.borrow().exotic {
+            Exotic::NumWrap(n) => Value::Num(*n),
+            Exotic::BoolWrap(b) => Value::Bool(*b),
+            Exotic::StrWrap(s) => Value::Str((**s).clone()),
+            Exotic::BigIntWrap(n) => Value::BigInt((**n).clone()),
+            Exotic::SymWrap(s) => Value::Sym(s.clone()),
+            _ => return None,
+        })
+    }
+
     pub fn is_array_buffer(&self, v: &Value) -> bool {
         matches!(v, Value::Obj(o) if matches!(o.borrow().exotic, Exotic::ArrayBuffer))
     }

@@ -72,6 +72,8 @@ pub fn extension() -> Extension {
                 "__encoding",
                 ops![
                     "encode" (1) => op_encode,
+                    "wrapperPrimitive" (1) => op_wrapper_primitive,
+                    "isProxy" (1) => op_is_proxy,
                     "decode" (4) => op_decode,
                     "nativeEndings" (0) => |_, _, _| Ok(Value::str(if cfg!(windows) { "\r\n" } else { "\n" })),
                 ],
@@ -212,6 +214,19 @@ fn op_time_origin(ctx: &mut Ctx, _this: Value, _args: &[Value]) -> Result<Value,
 }
 
 // ---- encoding ----
+
+fn op_wrapper_primitive(ctx: &mut Ctx, _: Value, args: &[Value]) -> Result<Value, Value> {
+    Ok(args
+        .first()
+        .and_then(|v| ctx.wrapper_primitive(v))
+        .unwrap_or(Value::Undefined))
+}
+
+fn op_is_proxy(ctx: &mut Ctx, _: Value, args: &[Value]) -> Result<Value, Value> {
+    Ok(Value::Bool(
+        args.first().is_some_and(|v| ctx.is_proxy_value(v)),
+    ))
+}
 
 fn op_encode(ctx: &mut Ctx, _this: Value, args: &[Value]) -> Result<Value, Value> {
     let s = ctx.coerce_string(args.first().unwrap_or(&Value::Undefined))?;

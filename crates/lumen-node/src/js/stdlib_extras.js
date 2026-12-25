@@ -17,6 +17,7 @@
     UNDEFINED: 0, NULL: 1, TRUE: 2, FALSE: 3, NUMBER: 4, STRING: 5, BIGINT: 6,
     ARRAY: 7, OBJECT: 8, MAP: 9, SET: 10, DATE: 11, REGEXP: 12,
     ARRAYBUFFER: 13, TYPEDARRAY: 14, BUFFER: 15, REF: 16, DOM_EXCEPTION: 17,
+    WRAPPER: 18, KEYED_ARRAY: 19,
   };
   // Ordered so an index survives round-trips; BUFFER is handled separately (it is Uint8Array too).
   const VIEW_CTORS = [
@@ -76,13 +77,29 @@
         err.code = "ERR_CANNOT_TRANSFER_OBJECT";
         throw err;
       }
+      if (__node.isProxy(value) || value instanceof WeakMap || value instanceof WeakSet) {
+        throw new Error("Value could not be cloned");
+      }
       if (this._ref(value)) return;
+      const primitive = __node.wrapperPrimitive(value);
+      if (primitive !== undefined) {
+        this._byte(TAG.WRAPPER);
+        return this.writeValue(primitive);
+      }
       if (value instanceof DOMException) {
         this._byte(TAG.DOM_EXCEPTION);
         this._writeString(value.message);
         return this._writeString(value.name);
       }
       if (Array.isArray(value)) {
+        const keys = Object.keys(value);
+        if (keys.length !== value.length || keys.some((key, index) => key !== String(index))) {
+          this._byte(TAG.KEYED_ARRAY);
+          this.writeUint32(value.length);
+          this.writeUint32(keys.length);
+          for (const key of keys) { this._writeString(key); this.writeValue(value[key]); }
+          return;
+        }
         this._byte(TAG.ARRAY);
         this.writeUint32(value.length);
         for (let i = 0; i < value.length; i++) this.writeValue(value[i]);
@@ -187,6 +204,23 @@
           const error = new DOMException(this._readString(), this._readString());
           this._objs.push(error);
           return error;
+        }
+        case TAG.WRAPPER: {
+          const boxed = Object(this.readValue());
+          this._objs.push(boxed);
+          return boxed;
+        }
+        case TAG.KEYED_ARRAY: {
+          const arr = new Array(this.readUint32());
+          this._objs.push(arr);
+          const count = this.readUint32();
+          for (let i = 0; i < count; i++) {
+            const key = this._readString();
+            Object.defineProperty(arr, key, {
+              value: this.readValue(), writable: true, configurable: true, enumerable: true,
+            });
+          }
+          return arr;
         }
         case TAG.ARRAY: {
           const n = this.readUint32();

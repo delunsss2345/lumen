@@ -81,6 +81,7 @@ pub fn extension() -> Extension {
                     "stackFrameNames" (2) => op_stack_frame_names,
                     "proxyTarget" (1) => op_proxy_target,
                     "isProxy" (1) => op_is_proxy,
+                    "wrapperPrimitive" (1) => op_wrapper_primitive,
                     "isArrayBuffer" (1) => op_is_array_buffer,
                     "vmRun" (6) => |ctx, _, args| {
                         let [Value::Str(code), proxy, sandbox, names, hook, global, ..] = args else {
@@ -285,6 +286,13 @@ fn op_proxy_target(ctx: &mut Ctx, _this: Value, args: &[Value]) -> Result<Value,
     Ok(args
         .first()
         .and_then(|value| ctx.proxy_target_value(value))
+        .unwrap_or(Value::Undefined))
+}
+
+fn op_wrapper_primitive(ctx: &mut Ctx, _: Value, args: &[Value]) -> Result<Value, Value> {
+    Ok(args
+        .first()
+        .and_then(|v| ctx.wrapper_primitive(v))
         .unwrap_or(Value::Undefined))
 }
 
