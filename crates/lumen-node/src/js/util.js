@@ -37,10 +37,10 @@ function formatContainer(open, items, close, options, depth) {
 
 function propertyLabel(object, key, options) {
   if (typeof key === "symbol") {
-    const label = key.toString();
-    return Object.prototype.propertyIsEnumerable.call(object, key) ? label : `[${label}]`;
+    const label = primordials.SymbolToString(key);
+    return primordials.PropertyIsEnumerable(object, key) ? label : `[${label}]`;
   }
-  if (options.showHidden && !Object.prototype.propertyIsEnumerable.call(object, key)) return `[${key}]`;
+  if (options.showHidden && !primordials.PropertyIsEnumerable(object, key)) return `[${key}]`;
   return /^[A-Za-z_$][\w$]*$/.test(key) ? key : quoteString(key);
 }
 
@@ -58,7 +58,7 @@ function quoteString(value) {
   return quote + escaped + quote;
 }
 
-const formatNumber = (value) => Object.is(value, -0) ? "-0" : String(value);
+const formatNumber = (value) => primordials.ObjectIs(value, -0) ? "-0" : String(value);
 
 // Accessors are described rather than called: printing an object must not run its getters.
 function formatProperty(object, key, options, seen, depth) {
@@ -270,7 +270,7 @@ function formatValue(value, options, seen, depth) {
     let keys = options.showHidden ? Reflect.ownKeys(value) : Object.keys(value);
     const symbols = options.showHidden ? [] : Object.getOwnPropertySymbols(value);
     if (symbols.length > 0) {
-      keys = keys.concat(symbols.filter((key) => Object.prototype.propertyIsEnumerable.call(value, key)));
+      keys = keys.concat(symbols.filter((key) => primordials.PropertyIsEnumerable(value, key)));
     }
     // Keep the null-prototype marker even when the recursion depth is exhausted. Empty
     // objects still print their braces; objects with visible properties print just the marker.
@@ -715,7 +715,7 @@ function bytesEqual(a, b) {
 }
 
 function deepStrictEqual(a, b, seen, skipPrototype) {
-  if (Object.is(a, b)) return true;
+  if (primordials.ObjectIs(a, b)) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
   if (!skipPrototype && Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
 
@@ -735,7 +735,7 @@ function deepStrictEqual(a, b, seen, skipPrototype) {
     if (a.source !== b.source || a.flags !== b.flags) return false;
   }
   if (BOXED_TAGS.has(tag)) {
-    if (!Object.is(a.valueOf(), b.valueOf())) return false;
+    if (!primordials.ObjectIs(a.valueOf(), b.valueOf())) return false;
   }
   if (tag === "ArrayBuffer" || tag === "SharedArrayBuffer") {
     if (!bytesEqual(new Uint8Array(a), new Uint8Array(b))) return false;
@@ -795,7 +795,7 @@ function deepStrictEqual(a, b, seen, skipPrototype) {
   const keysB = ownEnumerableKeys(b);
   if (keysA.length !== keysB.length) return false;
   for (const key of keysA) {
-    if (!Object.prototype.propertyIsEnumerable.call(b, key)) return false;
+    if (!primordials.PropertyIsEnumerable(b, key)) return false;
     if (!deepStrictEqual(a[key], b[key], seen, skipPrototype)) return false;
   }
   return true;

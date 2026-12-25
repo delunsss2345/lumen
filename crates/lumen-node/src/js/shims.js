@@ -518,6 +518,9 @@
 // strict-mode view Node exports as `assert.strict` / `require('assert/strict')` — where `equal`
 // behaves as `strictEqual`, `deepEqual` as `deepStrictEqual`, etc.
 {
+  const { Map, Set, Date, RegExp, DataView, Error, ArrayIsArray, ArrayBufferIsView,
+    ObjectIs, ObjectKeys, ObjectGetPrototypeOf, ObjectHasOwn, DateGetTime,
+    MapGet, MapSet, MapHas, SetHas } = primordials;
   class AssertionError extends Error {
     constructor(opts = {}) {
       super(opts.message || "Assertion failed");
@@ -536,35 +539,35 @@
   // Recursive equality. `strict` compares with SameValueZero + prototypes; loose uses `==` on
   // primitives and ignores prototypes, like Node's deepEqual.
   function deepEq(a, b, strict, seen) {
-    if (strict ? Object.is(a, b) : a === b) return true;
+    if (strict ? ObjectIs(a, b) : a === b) return true;
     if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) {
-      return strict ? Object.is(a, b) : a == b;
+      return strict ? ObjectIs(a, b) : a == b;
     }
-    if (strict && Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
-    if (a instanceof Date && b instanceof Date) return a.getTime() === b.getTime();
+    if (strict && ObjectGetPrototypeOf(a) !== ObjectGetPrototypeOf(b)) return false;
+    if (a instanceof Date && b instanceof Date) return DateGetTime(a) === DateGetTime(b);
     if (a instanceof RegExp && b instanceof RegExp) return a.source === b.source && a.flags === b.flags;
     seen = seen || new Map();
-    if (seen.get(a) === b) return true;
-    seen.set(a, b);
-    if (Array.isArray(a) || Array.isArray(b)) {
-      if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    if (MapGet(seen, a) === b) return true;
+    MapSet(seen, a, b);
+    if (ArrayIsArray(a) || ArrayIsArray(b)) {
+      if (!ArrayIsArray(a) || !ArrayIsArray(b) || a.length !== b.length) return false;
     }
     if (a instanceof Map && b instanceof Map) {
       if (a.size !== b.size) return false;
-      for (const [k, v] of a) { if (!b.has(k) || !deepEq(v, b.get(k), strict, seen)) return false; }
+      for (const [k, v] of a) { if (!MapHas(b, k) || !deepEq(v, MapGet(b, k), strict, seen)) return false; }
     }
     if (a instanceof Set && b instanceof Set) {
       if (a.size !== b.size) return false;
-      for (const v of a) { if (!b.has(v)) return false; }
+      for (const v of a) { if (!SetHas(b, v)) return false; }
     }
-    if (ArrayBuffer.isView(a) && ArrayBuffer.isView(b) && !(a instanceof DataView)) {
+    if (ArrayBufferIsView(a) && ArrayBufferIsView(b) && !(a instanceof DataView)) {
       if (a.length !== b.length) return false;
       for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
     }
-    const ka = Object.keys(a), kb = Object.keys(b);
+    const ka = ObjectKeys(a), kb = ObjectKeys(b);
     if (ka.length !== kb.length) return false;
     for (const k of ka) {
-      if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
+      if (!ObjectHasOwn(b, k)) return false;
       if (!deepEq(a[k], b[k], strict, seen)) return false;
     }
     return true;
@@ -572,32 +575,32 @@
 
   // `expected` (a subset) deep-strict-matches the corresponding parts of `actual`.
   function partialMatch(actual, expected, seen) {
-    if (Object.is(actual, expected)) return true;
-    if (typeof expected !== "object" || expected === null) return Object.is(actual, expected);
+    if (ObjectIs(actual, expected)) return true;
+    if (typeof expected !== "object" || expected === null) return ObjectIs(actual, expected);
     if (typeof actual !== "object" || actual === null) return false;
     seen = seen || new Map();
-    if (seen.get(expected) === actual) return true;
-    seen.set(expected, actual);
+    if (MapGet(seen, expected) === actual) return true;
+    MapSet(seen, expected, actual);
     const actualIsError = actual instanceof Error;
     const expectedIsError = expected instanceof Error;
     if (actualIsError !== expectedIsError) return false;
     if (actualIsError) {
-      if (!Object.is(actual.name, expected.name)) return false;
-      if (expected.message !== "" && !Object.is(actual.message, expected.message)) return false;
-      if (Object.prototype.hasOwnProperty.call(expected, "cause")) {
-        if (!Object.prototype.hasOwnProperty.call(actual, "cause")) return false;
+      if (!ObjectIs(actual.name, expected.name)) return false;
+      if (expected.message !== "" && !ObjectIs(actual.message, expected.message)) return false;
+      if (ObjectHasOwn(expected, "cause")) {
+        if (!ObjectHasOwn(actual, "cause")) return false;
         if (!partialMatch(actual.cause, expected.cause, seen)) return false;
       }
     }
-    for (const k of Object.keys(expected)) {
+    for (const k of ObjectKeys(expected)) {
       if (!(k in actual)) return false;
       if (!partialMatch(actual[k], expected[k], seen)) return false;
     }
     return true;
   }
 
-  const strictEqual = (a, b, m) => { if (!Object.is(a, b)) throw new AssertionError({ message: m, actual: a, expected: b, operator: "strictEqual" }); };
-  const notStrictEqual = (a, b, m) => { if (Object.is(a, b)) throw new AssertionError({ message: m, actual: a, expected: b, operator: "notStrictEqual" }); };
+  const strictEqual = (a, b, m) => { if (!ObjectIs(a, b)) throw new AssertionError({ message: m, actual: a, expected: b, operator: "strictEqual" }); };
+  const notStrictEqual = (a, b, m) => { if (ObjectIs(a, b)) throw new AssertionError({ message: m, actual: a, expected: b, operator: "notStrictEqual" }); };
   const equal = (a, b, m) => { if (a != b) throw new AssertionError({ message: m, actual: a, expected: b, operator: "==" }); };
   const notEqual = (a, b, m) => { if (a == b) throw new AssertionError({ message: m, actual: a, expected: b, operator: "!=" }); };
   const deepEqual = (a, b, m) => { if (!deepEq(a, b, false)) throw new AssertionError({ message: m, actual: a, expected: b, operator: "deepEqual" }); };
@@ -614,7 +617,7 @@
     if (deepEq(a, b, true)) return;
     if (m === undefined && a !== null && b !== null && typeof a === "object" && typeof b === "object") {
       try {
-        const actual = Object.getPrototypeOf(a), expected = Object.getPrototypeOf(b);
+        const actual = ObjectGetPrototypeOf(a), expected = ObjectGetPrototypeOf(b);
         if (actual !== expected) {
           m = "Different prototypes (actual " + prototypeLabel(actual) + ", expected " + prototypeLabel(expected) + ")";
         }
@@ -641,9 +644,9 @@
     if (typeof expected === "object") {
       if (err === null || (typeof err !== "object" && typeof err !== "function")) return false;
       if (expected instanceof Error) {
-        if (!Object.is(err.name, expected.name) || !Object.is(err.message, expected.message)) return false;
+        if (!ObjectIs(err.name, expected.name) || !ObjectIs(err.message, expected.message)) return false;
       }
-      for (const k of Object.keys(expected)) { if (!deepEq(err[k], expected[k], true)) return false; }
+      for (const k of ObjectKeys(expected)) { if (!deepEq(err[k], expected[k], true)) return false; }
       return true;
     }
     return false;
