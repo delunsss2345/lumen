@@ -78,3 +78,34 @@ fn collator_orders_non_decomposing_latin_letters_like_node() {
         }
     }
 }
+
+#[test]
+fn locale_specific_orders_and_contractions() {
+    let source = r#"
+        function check(locale, input, expected, options) {
+            const got = input.split(' ').sort(new Intl.Collator(locale, options).compare).join(' ');
+            if (got !== expected) throw Error(locale + ': ' + got + ' != ' + expected);
+        }
+        check('da', 'z ß s t ł l æ ø å', 'l ł s ß t z æ ø å');
+        check('is', 'z ß s t ð d þ æ ö', 'd ð s ß t z þ æ ö');
+        check('fi', 'z ß s t ŋ n å ä ö', 'n ŋ s ß t z å ä ö');
+        check('et', 's š z ž t ŧ u õ ä ö ü x', 's š z ž t ŧ u õ ä ö ü x');
+        check('lt', 'i į y ł ß z', 'i į y ł ß z');
+        check('az', 'x h i ı q k ø', 'h x ı i k q ø');
+        check('mt', 'h ħ hz i', 'h hz ħ i');
+        check('cy', 'g ng h ł n', 'g ng h ł n');
+        check('cs', 'c ch d h i', 'c d h ch i');
+        check('ku', 's ß ş t i î ı', 'i î ı s ş ß t', {usage:'search'});
+        check('en', 'ƒ f g ǥ ȝ w z ƿ', 'f ƒ g ǥ w ȝ z ƿ');
+        const ca = new Intl.Collator('fr-CA', {sensitivity:'accent'});
+        if (ca.compare('côte','coté') >= 0 || ca.compare('đ','ð') <= 0) throw Error('fr-CA');
+        const en = new Intl.Collator('en');
+        if (en.compare('å','ä') >= 0 || en.compare('ŀ','l·') !== 0) throw Error('root');
+        if (new Intl.Collator('en',{sensitivity:'case'}).compare('Ł','l·') <= 0) throw Error('case');
+        'ok'
+    "#;
+    match Engine::new().eval(source, false).unwrap() {
+        Completion::Value(value) => assert_eq!(value, "ok"),
+        Completion::Throw { name, message } => panic!("{name}: {message}"),
+    }
+}

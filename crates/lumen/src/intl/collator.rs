@@ -257,10 +257,21 @@ enum LetterOrder {
     Pl,
     CaSearch,
     DStroke,
+    Da,
+    Is,
+    Fi,
+    Et,
+    Lt,
+    Az,
+    Mt,
+    Cy,
+    Cs,
+    FrCa,
+    KuSearch,
 }
 
 impl LetterOrder {
-    const ALL: [LetterOrder; 7] = [
+    const ALL: [LetterOrder; 18] = [
         LetterOrder::Code,
         LetterOrder::Root,
         LetterOrder::Sv,
@@ -268,18 +279,36 @@ impl LetterOrder {
         LetterOrder::Pl,
         LetterOrder::CaSearch,
         LetterOrder::DStroke,
+        LetterOrder::Da,
+        LetterOrder::Is,
+        LetterOrder::Fi,
+        LetterOrder::Et,
+        LetterOrder::Lt,
+        LetterOrder::Az,
+        LetterOrder::Mt,
+        LetterOrder::Cy,
+        LetterOrder::Cs,
+        LetterOrder::FrCa,
+        LetterOrder::KuSearch,
     ];
 
-    /// Every language uses the root order unless its own alphabet moves one of these letters. The
-    /// Nordic languages other than Swedish have no tailoring here: they keep the code-point order,
-    /// which puts their æ and ø after z. `None` leaves the choice to the next requested locale.
+    /// Unknown languages leave the choice to the next requested locale.
     fn for_locale(tag: &str, usage: &str) -> Option<LetterOrder> {
         let mut subtags = tag.split('-');
         let language = subtags.next().unwrap_or("");
         Some(match (language, usage) {
-            ("da" | "nb" | "nn" | "no" | "is" | "fo" | "fi" | "kl" | "se" | "smn", _) => {
-                LetterOrder::Code
-            }
+            ("fr", _) if tag.split('-').any(|s| s == "CA") => LetterOrder::FrCa,
+            ("ku", "search") => LetterOrder::KuSearch,
+            ("da", _) => LetterOrder::Da,
+            ("is", _) => LetterOrder::Is,
+            ("fi", _) => LetterOrder::Fi,
+            ("et", _) => LetterOrder::Et,
+            ("lt", _) => LetterOrder::Lt,
+            ("az", _) => LetterOrder::Az,
+            ("mt", _) => LetterOrder::Mt,
+            ("cy", _) => LetterOrder::Cy,
+            ("cs", _) => LetterOrder::Cs,
+            ("nb" | "nn" | "no" | "fo" | "kl" | "se" | "smn", _) => LetterOrder::Code,
             ("sv", _) => LetterOrder::Sv,
             ("es", _) => LetterOrder::Es,
             ("pl", "sort") => LetterOrder::Pl,
@@ -293,6 +322,17 @@ impl LetterOrder {
 
     fn name(self) -> &'static str {
         match self {
+            LetterOrder::Da => "da",
+            LetterOrder::Is => "is",
+            LetterOrder::Fi => "fi",
+            LetterOrder::Et => "et",
+            LetterOrder::Lt => "lt",
+            LetterOrder::Az => "az",
+            LetterOrder::Mt => "mt",
+            LetterOrder::Cy => "cy",
+            LetterOrder::Cs => "cs",
+            LetterOrder::FrCa => "frca",
+            LetterOrder::KuSearch => "kusearch",
             LetterOrder::Code => "code",
             LetterOrder::Root => "root",
             LetterOrder::Sv => "sv",
@@ -430,6 +470,10 @@ fn expansion(c: char) -> Option<([char; 2], Class)> {
 /// The CLDR root place of the other lowercase letters without a canonical decomposition.
 fn special_letter(c: char) -> Option<Place> {
     Some(match c {
+        'ƒ' => after('f', 1),
+        'ǥ' => accented('g', 0, STROKE),
+        'ȝ' => after('y', 2),
+        'ƿ' => after('z', 2),
         'ø' => accented('o', 0, STROKE),
         'đ' => accented('d', 0, STROKE),
         'ð' => accented('d', 0, ETH),
@@ -449,8 +493,18 @@ fn special_letter(c: char) -> Option<Place> {
 /// Letters that a tailoring moves away from their root place.
 fn tailored_letter(order: LetterOrder, c: char) -> Option<Place> {
     Some(match (order, c) {
-        (LetterOrder::Sv, 'æ') => accented('z', 4, AE_SV),
-        (LetterOrder::Sv, 'ø') => accented('z', 5, STROKE),
+        (LetterOrder::Da | LetterOrder::Is, 'æ') => after('z', 3),
+        (LetterOrder::Da | LetterOrder::Is, 'ø') => after('z', 4),
+        (LetterOrder::Is, 'ð') => after('d', 1),
+        (LetterOrder::Et, 'z') => after('s', 2),
+        (LetterOrder::Lt, 'y') => after('i', 1),
+        (LetterOrder::Az, 'x') => after('h', 1),
+        (LetterOrder::Az, 'ı') => after('h', 2),
+        (LetterOrder::Az, 'q') => after('k', 1),
+        (LetterOrder::Mt, 'ħ') => after('h', 1),
+        (LetterOrder::FrCa, 'ð') => accented('d', 0, STROKE - 1),
+        (LetterOrder::Sv | LetterOrder::Fi, 'æ') => accented('z', 4, AE_SV),
+        (LetterOrder::Sv | LetterOrder::Fi, 'ø') => accented('z', 5, STROKE),
         (LetterOrder::Sv, 'œ') => accented('z', 5, OE_SV),
         (LetterOrder::Sv, 'ŧ') => after('t', 2),
         (LetterOrder::Pl, 'ł') => after('l', 1),
@@ -466,10 +520,19 @@ fn tailored_letter(order: LetterOrder, c: char) -> Option<Place> {
 /// mark is absorbed (the ring of å) instead of kept as a secondary weight.
 fn tailored_decomposed(order: LetterOrder, base: char, mark: u32) -> Option<(Place, bool)> {
     Some(match (order, base, mark) {
-        (LetterOrder::Sv, 'a', 0x30A) => (after('z', 3), true),
-        (LetterOrder::Sv, 'a', 0x308) => (after('z', 4), false),
+        (LetterOrder::Da | LetterOrder::Is, 'a', 0x30A) => (after('z', 5), true),
+        (LetterOrder::Da | LetterOrder::Is, 'a', 0x308) => (after('z', 3), false),
+        (LetterOrder::Da | LetterOrder::Is, 'o', 0x308) => (after('z', 4), false),
+        (LetterOrder::Et | LetterOrder::Cs, 's', 0x30C) => (after('s', 1), true),
+        (LetterOrder::Et, 'z', 0x30C) => (after('s', 3), true),
+        (LetterOrder::Et, 'o', 0x303) => (after('w', 1), true),
+        (LetterOrder::Et, 'a', 0x308) => (after('w', 2), true),
+        (LetterOrder::Et, 'o', 0x308) => (after('w', 3), true),
+        (LetterOrder::Et, 'u', 0x308) => (after('w', 4), true),
+        (LetterOrder::Sv | LetterOrder::Fi, 'a', 0x30A) => (after('z', 3), true),
+        (LetterOrder::Sv | LetterOrder::Fi, 'a', 0x308) => (after('z', 4), false),
         (LetterOrder::Sv, 'e', 0x328) => (accented('z', 4, OGONEK_E_SV), true),
-        (LetterOrder::Sv, 'o', 0x308) => (after('z', 5), false),
+        (LetterOrder::Sv | LetterOrder::Fi, 'o', 0x308) => (after('z', 5), false),
         (LetterOrder::Sv, 'o', 0x302) => (accented('z', 5, CIRCUMFLEX_SV), true),
         (LetterOrder::Sv, 'o', 0x30B) => (accented('z', 5, DOUBLE_ACUTE_SV), true),
         (LetterOrder::Sv, 'u', 0x308 | 0x30B) => (accented('y', 0, SV_U_MARK), false),
@@ -491,7 +554,12 @@ fn elements(s: &str, opts: &CollateOpts) -> Vec<El> {
         k += 1;
         if crate::unicode_norm_impl::ccc(cp) != 0 {
             if let Some(last) = els.last_mut() {
-                last.marks.push(cp);
+                // A ring above precedes diaeresis in root secondary order.
+                last.marks.push(match cp {
+                    0x30A => 0x308,
+                    0x308 => 0x30A,
+                    _ => cp,
+                });
                 continue;
             }
         }
@@ -514,6 +582,22 @@ fn elements(s: &str, opts: &CollateOpts) -> Vec<El> {
             continue;
         }
         if let Some(base) = lower.filter(|_| opts.order != LetterOrder::Code) {
+            // Contractions occupy a single primary position.
+            if let Some(next) = nfd.get(k).and_then(|&c| char::from_u32(c)) {
+                let place = match (opts.order, base, next.to_ascii_lowercase()) {
+                    (LetterOrder::Cs, 'c', 'h') => Some(after('h', 1)),
+                    (LetterOrder::Cy, 'n', 'g') => Some(after('g', 1)),
+                    (_, 'l', '·') if opts.order != LetterOrder::CaSearch && !opts.ignore_punct => {
+                        Some(accented('l', 0, MIDDLE_DOT))
+                    }
+                    _ => None,
+                };
+                if let Some(place) = place {
+                    els.push(El::placed(place, upper));
+                    k += 1;
+                    continue;
+                }
+            }
             if let Some((place, absorbs_mark)) = nfd
                 .get(k)
                 .and_then(|&mark| tailored_decomposed(opts.order, base, mark))
@@ -556,7 +640,7 @@ fn elements(s: &str, opts: &CollateOpts) -> Vec<El> {
         }
         els.push(El::plain(prim, upper));
     }
-    if opts.kurdish {
+    if opts.kurdish && opts.order != LetterOrder::KuSearch {
         // Kurdish treats ç, ê, î, ş and û as separate primary letters.
         // Leave ASCII digit weights intact for numeric collation.
         for el in &mut els {
@@ -603,10 +687,17 @@ fn collate(a: &str, b: &str, opts: &CollateOpts) -> std::cmp::Ordering {
     let sens = opts.sensitivity.as_str();
     // Secondary (accents, and the class of expansions).
     if sens == "accent" || sens == "variant" {
-        let sec = ea
-            .iter()
-            .map(El::secondary)
-            .cmp(eb.iter().map(El::secondary));
+        let sec = if opts.order == LetterOrder::FrCa {
+            // Canadian French compares accents from the end of the word.
+            ea.iter()
+                .rev()
+                .map(El::secondary)
+                .cmp(eb.iter().rev().map(El::secondary))
+        } else {
+            ea.iter()
+                .map(El::secondary)
+                .cmp(eb.iter().map(El::secondary))
+        };
         if sec != Ordering::Equal {
             return sec;
         }
