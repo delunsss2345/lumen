@@ -261,6 +261,8 @@ fn parse_rfc(s: &str) -> f64 {
     let (mut hh, mut mm, mut ss) = (0i64, 0i64, 0i64);
     let mut offset: Option<i64> = None; // minutes east of UTC
     let mut got_time = false;
+    let mut millis = 0;
+    let mut extra_day = false;
     // A comment in parentheses can name a zone, as in "GMT-0600 (CST)", but does not set it.
     let mut depth = 0usize;
     let text: String = s
@@ -289,6 +291,47 @@ fn parse_rfc(s: &str) -> f64 {
         let low = tok.to_lowercase();
         // Quotes or the end of a sentence can touch a word, as in "10:00:00 GMT;".
         let low = low.trim_matches(['.', ';', '"', '\'']);
+        // Numeric US dates and the hyphenated date in obsolete HTTP timestamps.
+        if !numbered && month.is_none() && (low.contains('/') || low.contains('-')) {
+            let fields: Vec<_> = low.split(['/', '-']).collect();
+            let numeric = |field: &str| {
+                field
+                    .bytes()
+                    .all(|b| b.is_ascii_digit())
+                    .then(|| field.parse::<i64>().ok())
+                    .flatten()
+            };
+            let named_month =
+                |field: &str| MONTHS.iter().position(|&m| m == field).map(|m| m as i64);
+            let parts = match fields.as_slice() {
+                [m, d, y] if low.contains('/') && !low.contains('-') => Some((
+                    numeric(m).and_then(|m| m.checked_sub(1)),
+                    numeric(d),
+                    numeric(y),
+                )),
+                [d, m, y] if named_month(m).is_some() => {
+                    Some((named_month(m), numeric(d), numeric(y)))
+                }
+                [m, d] if named_month(m).is_some() => Some((named_month(m), numeric(d), None)),
+                _ => None,
+            };
+            if let Some((Some(m), Some(d), y)) = parts {
+                if !(0..12).contains(&m)
+                    || !(1..=31).contains(&d)
+                    || (fields.len() == 3 && y.is_none())
+                {
+                    return f64::NAN;
+                }
+                month = Some(m);
+                day = Some(d);
+                year = y.map(|v| match v {
+                    0..50 => v + 2000,
+                    50..100 => v + 1900,
+                    _ => v,
+                });
+                continue;
+            }
+        }
         if let Some(idx) = MONTHS.iter().position(|m| low.starts_with(m)) {
             // What is joined to the month, as in "Jan-05" or "Jan-PST", would be lost.
             let joined = low.trim_start_matches(|c| c >= 'A');
@@ -301,7 +344,31 @@ fn parse_rfc(s: &str) -> f64 {
             if word.ends_with(',') {
                 return f64::NAN;
             }
-            let mut p = tok.split(':');
+            let mut time = tok;
+            if let Some(at) = tok.find(['+', '-', 'Z', 'z']) {
+                let (clock, zone) = tok.split_at(at);
+                let Some(minutes) = zone_offset(&zone.to_ascii_lowercase()).and_then(zone_minutes)
+                else {
+                    return f64::NAN;
+                };
+                offset = Some(minutes);
+                time = clock;
+            }
+            if let Some((clock, fraction)) = time.split_once('.') {
+                if clock.matches(':').count() != 2
+                    || fraction.is_empty()
+                    || !fraction.bytes().all(|b| b.is_ascii_digit())
+                {
+                    return f64::NAN;
+                }
+                millis = fraction
+                    .bytes()
+                    .chain(std::iter::repeat(b'0'))
+                    .take(3)
+                    .fold(0, |n, b| n * 10 + i64::from(b - b'0'));
+                time = clock;
+            }
+            let mut p = time.split(':');
             let field = |text: &str| {
                 text.bytes()
                     .all(|b| b.is_ascii_digit())
@@ -339,11 +406,29 @@ fn parse_rfc(s: &str) -> f64 {
             let is_year = tok.len() >= 4 || tok.starts_with('-') || n > 31;
             if day.is_none() && !is_year {
                 day = Some(n);
+            } else if year.is_some()
+                && month.is_some()
+                && !is_year
+                && !got_time
+                && !extra_day
+                && n > 0
+            {
+                // A named month with an explicit day and year takes precedence over a third number.
+                extra_day = true;
             } else if year.replace(full).is_some() {
                 return f64::NAN; // One number too many.
             }
-        } else if (low == "am" || low == "pm") && got_time && (0..=12).contains(&hh) {
-            hh = hh % 12 + if low == "pm" { 12 } else { 0 };
+        } else if (low.starts_with("am") || low.starts_with("pm"))
+            && got_time
+            && (0..=12).contains(&hh)
+        {
+            if low.len() > 2 {
+                let Some(minutes) = zone_minutes(&low[2..]) else {
+                    return f64::NAN;
+                };
+                offset = Some(minutes);
+            }
+            hh = hh % 12 + if low.starts_with("pm") { 12 } else { 0 };
         } else if let (Some(hours), true) = (us_zone(low), numbered) {
             offset = Some(hours * 60);
         } else if let (Some(rest), true) = (zone_offset(low), numbered) {
@@ -363,9 +448,9 @@ fn parse_rfc(s: &str) -> f64 {
         }
     }
     match (year, month, day) {
-        (Some(y), Some(mo), Some(d)) if d > 0 && is_time(hh, mm, ss, 0) => {
-            time_clip(parts_to_ms(y, mo, d, hh, mm, ss, 0) - (offset.unwrap_or(0) as f64) * 60000.0)
-        }
+        (Some(y), Some(mo), Some(d)) if d > 0 && is_time(hh, mm, ss, millis) => time_clip(
+            parts_to_ms(y, mo, d, hh, mm, ss, millis) - (offset.unwrap_or(0) as f64) * 60000.0,
+        ),
         _ => f64::NAN,
     }
 }

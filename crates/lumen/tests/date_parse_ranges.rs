@@ -64,8 +64,8 @@ fn mail_dates_keep_their_zone_and_half_of_the_day() {
         same('"Thu, 01 Jan 2026 10:00:00 GMT"', ten);
         same('Thursday - January 1, 2026 0:30 AM', ten - 9.5 * hour);
         same('Jan 1, 2026 0:30 PM', ten + 2.5 * hour);
-        // Refused, where the 5 was lost before and the 10 taken for the day.
-        same('Jan-05 2026 10 GMT', NaN);
+        // The attached day takes precedence over the trailing number.
+        same('Jan-05 2026 10 GMT', Date.UTC(2026, 0, 5));
         for (const text of [
             '01 Jan 2026 10:00:00 +', '01 Jan 2026 10:00:00 +0x', '01 Jan 2026 10:00:00 +02:60',
             '01 Jan 2026 10:00:00 +24', '01 Jan 2026 10:00:00 +00200', '01 Jan 2026 10:00:00 +1\u20ac',
@@ -78,6 +78,16 @@ fn mail_dates_keep_their_zone_and_half_of_the_day() {
             '01 Jan -1 00:00:00 GMT', '01 Jan -0000 00:00:00 GMT',
         ]) same(text, NaN);
         // A zone before the numbers says nothing, as any other word there.
+        same('Sunday, 06-Nov-94 08:49:37 GMT', Date.UTC(1994, 10, 6, 8, 49, 37));
+        same('1/31/2026 10:00 GMT', Date.UTC(2026, 0, 31, 10));
+        same('Jan-05 2026 10', Date.UTC(2026, 0, 5));
+        same('01 Jan 2026 5 10:00', ten);
+        same('01 Jan 2026 10:00 AM+0000', ten);
+        same('01 Jan 2026 10:00:00Z', ten);
+        same('01 Jan 2026 10:00:00.000 GMT', ten);
+        same('01 Jan 2026 10:00:00+0000', ten);
+        same('01 Jan 2026 10:00:00.1234-0230', ten + 2.5 * hour + 123);
+        same('01 Jan 2026 10:00:00.abcZ', NaN);
         same('PST 01 Jan 2026 10:00', ten);
         same('GMT 01 Jan 2026 10:00:00 +0200', ten - 2 * hour);
         same('Thu, 01 Jan 2026 10:00:00 GMT', ten);
