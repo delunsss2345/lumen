@@ -20588,7 +20588,7 @@ fn closure_fields_survive_collection_and_prototype_materialization() {
         )
         .unwrap();
     assert!(matches!(result, Completion::Value(v) if
-        v == "length,name,prototype,id,label,active/item99/99/98//true/true/106"));
+        v == "length,name,arguments,caller,prototype,id,label,active/item99/99/98//true/true/106"));
 }
 
 #[test]
@@ -20627,7 +20627,7 @@ fn ordinary_function_properties_survive_collection_and_redefinition() {
     };
     assert_eq!(
         value,
-        "true/true/true/true/true/42/true/false/false/2/F/true/length,name,prototype"
+        "true/true/true/true/true/42/true/false/false/2/F/true/length,name,arguments,caller,prototype"
     );
 }
 
