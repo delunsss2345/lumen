@@ -1353,11 +1353,13 @@ fn assemble_with_unit_pattern(
             let lang = loc.split('-').next().unwrap_or("en");
             let sym = currency_symbol_loc(lang, &code, &disp);
             // Symbol placement is locale-specific (de puts it after with a NBSP).
-            let after = curr_symbol_after(lang);
+            let after = curr_symbol_after(lang, region);
             let body = if after {
-                format!("{num}\u{a0}{sym}")
+                format!("{num}\u{a0}{}", sym.trim_end())
             } else {
-                let space = if lang == "sw" && !sym.ends_with(is_space) {
+                let space = if (lang == "sw" || (lang, region) == ("de", "AT"))
+                    && !sym.ends_with(is_space)
+                {
                     "\u{a0}"
                 } else {
                     ""
@@ -1399,7 +1401,12 @@ fn assemble_with_unit_pattern(
 }
 
 /// Whether the currency symbol follows the amount (with a NBSP) in this locale.
-fn curr_symbol_after(lang: &str) -> bool {
+fn curr_symbol_after(lang: &str, region: &str) -> bool {
+    match (lang, region) {
+        ("de", "AT") => return false,
+        ("en", "DK" | "SE" | "PL") => return true,
+        _ => {}
+    }
     matches!(
         lang,
         "de" | "fr" | "fi" | "sv" | "cs" | "sk" | "hu" | "pl" | "ru" | "pt"
@@ -1636,7 +1643,13 @@ fn format_to_parts(i: &mut Interp, this: &Value, x: &Value) -> Result<Value, Val
     let parts = if style == "currency"
         && get_str(&o, "__nf_notation") == "compact"
         && finite
-        && !curr_symbol_after(lang)
+        && !curr_symbol_after(
+            lang,
+            locale
+                .split('-')
+                .find(|s| s.len() == 2 && s.bytes().all(|b| b.is_ascii_uppercase()))
+                .unwrap_or(""),
+        )
         && !whole.starts_with('(')
     {
         // Separate the currency before parsing compact prefixes with an internal sign.
@@ -1805,6 +1818,17 @@ fn number_symbols(
     if lang == "ckb" && get_str(o, "__nf_nu") == "arab" {
         ("٫", "٬", (3, 3))
     } else {
+        if get_str(o, "__nf_style") == "currency" {
+            match (lang, region) {
+                ("de", "AT") => return (",", ".", (3, 3)),
+                ("fr", "CH") => return (".", "'", (3, 3)),
+                ("pt", "CV") => return ("$", "\u{a0}", (3, 3)),
+                ("en", "BE" | "DE" | "FI" | "FR" | "IT" | "NL" | "SI") => {
+                    return (".", ",", (3, 3));
+                }
+                _ => {}
+            }
+        }
         crate::intl::data::number_symbols(lang, region)
     }
 }

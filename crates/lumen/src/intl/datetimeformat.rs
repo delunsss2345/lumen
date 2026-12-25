@@ -1892,8 +1892,23 @@ fn tz_display_name(tz: &str, style: &str, epoch_sec: i64) -> String {
             format!("GMT{sign}{h}:{m:02}")
         };
     }
+    // Zones sharing transition data can have different display names.
+    if style == "long" {
+        match tz {
+            "Asia/Singapore" | "Singapore" => return "Singapore Standard Time".into(),
+            "Asia/Seoul" | "ROK" => return "Korean Standard Time".into(),
+            "Europe/London" | "GB" | "GB-Eire" => {
+                return if crate::tz::offset_at(tz, epoch_sec) == Some(3600) {
+                    "British Summer Time".into()
+                } else {
+                    "Greenwich Mean Time".into()
+                };
+            }
+            _ => {}
+        }
+    }
     // Named zones: the short styles render the GMT offset at that date; the long styles use the CLDR
-    // standard-time metazone name where known, else the canonical identifier.
+    // standard-time metazone name where known, else the requested identifier.
     let canon = crate::tz::canonicalize(tz).unwrap_or(tz).to_string();
     match style {
         "short" | "shortOffset" | "shortGeneric" => {
@@ -1923,7 +1938,7 @@ fn tz_display_name(tz: &str, style: &str, epoch_sec: i64) -> String {
             "Asia/Tokyo" => "Japan Standard Time".to_string(),
             "Asia/Shanghai" => "China Standard Time".to_string(),
             "Asia/Kolkata" => "India Standard Time".to_string(),
-            _ => canon,
+            _ => tz.to_string(),
         },
     }
 }

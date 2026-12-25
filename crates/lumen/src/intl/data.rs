@@ -5,6 +5,11 @@
 pub fn number_symbols(lang: &str, region: &str) -> (&'static str, &'static str, (usize, usize)) {
     // (decimal, group, (primary_group, secondary_group))
     match (lang, region) {
+        ("en", "CH") => (".", "'", (3, 3)),
+        ("fr", "CH") => (",", "'", (3, 3)),
+        ("de", "AT") | ("pt", "CV") | ("en", "FI" | "SE") => (",", "\u{a0}", (3, 3)),
+        ("en", "FR") => (",", "\u{202f}", (3, 3)),
+        ("en", "AT" | "BE" | "DE" | "DK" | "IT" | "NL" | "PL" | "SI") => (",", ".", (3, 3)),
         ("en", "IN") | ("hi", _) | ("bn", "IN") | ("ta", "IN") => (".", ",", (3, 2)),
         ("ku", _)
         | ("de", _)
@@ -176,6 +181,17 @@ pub fn list_patterns(lang: &str, kind: &str, style: &str) -> [&'static str; 4] {
 /// notation); `has_fraction` proxies the CLDR `v != 0` operand test.
 pub fn plural_cardinal(lang: &str, i: u64, has_fraction: bool, e: i32) -> &'static str {
     match lang {
+        "ar" if !has_fraction => match i {
+            0 => "zero",
+            1 => "one",
+            2 => "two",
+            _ => match i % 100 {
+                3..=10 => "few",
+                11..=99 => "many",
+                _ => "other",
+            },
+        },
+        "ar" => "other",
         // English-like: one iff i==1 and no fraction.
         "en" | "de" | "nl" | "it" | "es" | "pt" | "sv" | "da" | "et" | "fi" => {
             if i == 1 && !has_fraction {
