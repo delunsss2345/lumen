@@ -39,3 +39,35 @@ fn long_zone_names() {
         "Singapore Standard Time|Greenwich Mean Time|Korean Standard Time",
     );
 }
+
+#[test]
+fn plural_categories_and_ranges() {
+    check(
+        r#"const p = (locale, opts) => new Intl.PluralRules(locale, opts);
+        const out = [];
+        for (const [locale, ns] of [
+            ['ru',[2,5]], ['he',[2]], ['cs',[2,1.5]], ['ro',[2]],
+            ['cy',[0,2,3,6]], ['ar',[0,2,3,11]], ['sr',[2,1.1,21.1]],
+            ['it',[1000000]], ['es',[1000000]], ['pt',[1000000]]
+        ]) for (const n of ns) out.push(p(locale).select(n));
+        for (const n of [2,3,11,12,13,21]) out.push(p('en',{type:'ordinal'}).select(n));
+        out.push(p('en',{notation:'compact',maximumFractionDigits:0}).select(1.2),
+                 p('pt-PT',{minimumFractionDigits:1}).select(1),
+                 p('en').selectRange(0,1), p('ru').selectRange(1,2), p('ro').selectRange(1,2),
+                 p('da',{type:'ordinal'}).select(2), p('da').selectRange(0,1),
+                 p('tr',{minimumFractionDigits:1}).select(1));
+        out.join(' ')"#,
+        "few many two few many few zero two few many zero two few many few one one many many many two few other other other one one other other few few other one one",
+    );
+}
+
+#[test]
+fn rounded_units_and_trailing_zeros() {
+    check(
+        r#"const nf = new Intl.NumberFormat('en',{minimumFractionDigits:2,trailingZeroDisplay:'stripIfInteger'});
+        const ru = new Intl.NumberFormat('ru',{style:'unit',unit:'meter',unitDisplay:'long',notation:'scientific'});
+        [nf.format(1), nf.format(-1), nf.format(1.5), nf.formatToParts(1).map(p=>p.value).join(''),
+         ru.format(1), ru.format(2), ru.format(1000)].join('|')"#,
+        "1|-1|1.50|1|1E0 метр|2E0 метра|1E3 метров",
+    );
+}

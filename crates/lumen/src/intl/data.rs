@@ -262,6 +262,40 @@ pub fn plural_cardinal(lang: &str, i: u64, has_fraction: bool, e: i32) -> &'stat
             },
         },
         "ar" => "other",
+        "ru" | "uk" | "sr" if !has_fraction => match (i % 10, i % 100) {
+            (1, n) if n != 11 => "one",
+            (2..=4, n) if !(12..=14).contains(&n) => "few",
+            _ if lang == "sr" => "other",
+            _ => "many",
+        },
+        "he" => match (i, has_fraction) {
+            (1, false) | (0, true) => "one",
+            (2, false) => "two",
+            _ => "other",
+        },
+        "cs" | "sk" => match i {
+            _ if has_fraction => "many",
+            1 => "one",
+            2..=4 => "few",
+            _ => "other",
+        },
+        "ro" => match i {
+            1 if !has_fraction => "one",
+            0 => "few",
+            _ if has_fraction || matches!(i % 100, 1..=19) => "few",
+            _ => "other",
+        },
+        "cy" if !has_fraction => match i {
+            0 => "zero",
+            1 => "one",
+            2 => "two",
+            3 => "few",
+            6 => "many",
+            _ => "other",
+        },
+        "it" | "es" | "pt" | "pt-PT" if !has_fraction && i != 0 && i.is_multiple_of(1_000_000) => {
+            "many"
+        }
         // English-like: one iff i==1 and no fraction.
         "en" | "de" | "nl" | "it" | "es" | "pt" | "sv" | "da" | "et" | "fi" => {
             if i == 1 && !has_fraction {
@@ -347,7 +381,7 @@ pub fn plural_cardinal_rounded(
     e: i32,
 ) -> &'static str {
     match lang {
-        "pt" => {
+        "pt" if i < 1_000_000 => {
             if i <= 1 {
                 "one"
             } else {
@@ -415,10 +449,12 @@ pub fn script_direction(script: &str) -> Option<&'static str> {
 pub fn plural_categories(lang: &str) -> &'static [&'static str] {
     match lang {
         "ja" | "zh" | "ko" | "th" | "id" | "vi" => &["other"],
-        "ar" => &["zero", "one", "two", "few", "many", "other"],
+        "he" => &["one", "two", "other"],
+        "sr" | "ro" => &["one", "few", "other"],
+        "ar" | "cy" => &["zero", "one", "two", "few", "many", "other"],
         "ru" | "uk" | "pl" => &["one", "few", "many", "other"],
         "cs" | "sk" => &["one", "few", "many", "other"],
-        "fr" => &["one", "many", "other"],
+        "fr" | "it" | "es" | "pt" => &["one", "many", "other"],
         "gv" => &["one", "two", "few", "many", "other"],
         "sl" => &["one", "two", "few", "other"],
         _ => &["one", "other"],

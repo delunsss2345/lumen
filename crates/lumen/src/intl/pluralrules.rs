@@ -5,8 +5,8 @@ use super::numberformat::{
     read_rounding_increment, to_intl_number, ExactDec,
 };
 use super::service::{
-    brand_slot, get_option, install_supported_locales, instance_proto, read_locale_matcher,
-    resolve_locale, supported_language,
+    brand_slot, get_option, install_matching_locales, instance_proto, read_locale_matcher,
+    resolve_matching, supported_language,
 };
 use super::{
     ab, arg, canonicalize_locale_list, data, get_options_object as coerce_options, make_service,
@@ -16,9 +16,17 @@ use crate::eval::Hint;
 use crate::interpreter::Interp;
 use crate::value::{set_builtin, set_data, Gc, Value};
 
+fn plural_language(lang: &str) -> bool {
+    supported_language(lang)
+        || matches!(
+            lang,
+            "cy" | "he" | "ro" | "cs" | "sk" | "sr" | "uk" | "tr" | "da"
+        )
+}
+
 pub fn install(it: &mut Interp, ns: &crate::value::Gc) {
     let (ctor, proto) = make_service(it, ns, "PluralRules", 0, construct);
-    install_supported_locales(it, &ctor);
+    install_matching_locales(it, &ctor, plural_language);
     it.def_method(&proto, "select", 1, |i, this, a| {
         select(i, &this, &arg(a, 0))
     });
@@ -89,7 +97,7 @@ fn construct(i: &mut Interp, _t: Value, a: &[Value]) -> Result<Value, Value> {
     )?
     .unwrap();
     // The digit bounds and rounding type, derived as NumberFormat derives them (SetNumberFormatDigitOptions).
-    // Compact uses the standard defaults in resolvedOptions; its select stays unrounded.
+    // Compact uses the standard defaults in resolvedOptions.
     let digit_notation = if notation == "compact" {
         "standard"
     } else {
@@ -113,26 +121,25 @@ fn construct(i: &mut Interp, _t: Value, a: &[Value]) -> Result<Value, Value> {
         Some("auto"),
     )?
     .unwrap();
-    let resolved = resolve_locale(i, &requested, &[]);
+    let resolved = resolve_matching(&requested, &[], plural_language);
     let resolved_lang = resolved
         .locale
         .split('-')
         .next()
         .unwrap_or("en")
         .to_string();
-    // Rounding applies to cardinal rules for a language in `supported_language`. Compact notation is not
-    // rounded. pt-PT has a visible-zero rule that lumen's pt rules lack, so it keeps the unrounded
-    // selection. A request for an unsupported language resolves to English and keeps it too. With no
-    // request the locale is the resolved one, so it is judged by its language like any other.
+    // Keep the compact exponent unless the caller requests explicit precision.
     let supported = kind == "cardinal"
-        && notation != "compact"
-        && resolved.locale != "pt-PT"
-        && supported_language(&resolved_lang)
+        && (notation != "compact" || raw.has_precision())
+        && plural_language(&resolved_lang)
         && (requested.is_empty()
             || requested.iter().any(|tag| {
                 tags::parse(tag).is_some_and(|parsed| parsed.language == resolved_lang)
             }));
-    let zeros = supported && data::plural_counts_zeros(&resolved_lang);
+    let zeros = supported
+        && (data::plural_counts_zeros(&resolved_lang)
+            || matches!(resolved_lang.as_str(), "he" | "cs" | "sk" | "ro" | "uk")
+            || resolved.locale == "pt-PT");
 
     let obj = i.new_object();
     if let Some(proto) = instance_proto(i, "Intl.PluralRules")? {
@@ -178,8 +185,9 @@ struct Operands {
     /// Whether the visible fraction digits, read as an integer, are 1 (CLDR `f = 1`). Only the rounded
     /// path sets it.
     fraction_is_one: bool,
+    fraction: u64,
     /// The largest multiple of three not above the decimal exponent. Only `unrounded_operands` sets it,
-    /// because compact notation is the only notation that reads it and it never takes the rounded path.
+    /// for compact notation without explicit precision.
     exponent: i32,
 }
 
@@ -201,21 +209,12 @@ fn operands(
         .unwrap_or_else(|| ExactDec::from_f64(number.value));
     // The category is that of the number as it is printed in standard, scientific and engineering
     // notation. Scientific and engineering select on the unscaled number, as they do in Node.
-    let mut text = format_magnitude(&x, number.value.is_sign_negative(), o);
-    // stripIfInteger drops a fraction made only of zeros, as NumberFormat does for an integer result.
-    let strip = matches!(
-        o.borrow().props.get("__nf_trailingzero").map(|p| p.value()),
-        Some(Value::Str(s)) if &*s == "stripIfInteger"
-    );
-    if let Some(dot) = text.find('.') {
-        if strip && text[dot + 1..].bytes().all(|b| b == b'0') {
-            text.truncate(dot);
-        }
-    }
+    let text = format_magnitude(&x, number.value.is_sign_negative(), o);
     let (int, frac) = text.split_once('.').unwrap_or((text.as_str(), ""));
     Ok(Ok(Operands {
         int: int_operand(int),
         has_fraction: frac.bytes().any(|b| b != b'0') || (zeros && !frac.is_empty()),
+        fraction: int_operand(frac),
         fraction_is_one: frac.trim_start_matches('0') == "1",
         exponent: 0,
     }))
@@ -233,6 +232,7 @@ fn unrounded_operands(i: &mut Interp, value: &Value) -> Result<Result<Operands, 
             int: int_operand(digits),
             has_fraction: false,
             fraction_is_one: false,
+            fraction: 0,
             exponent: (digits.len() as i32 - 1) / 3 * 3,
         }));
     }
@@ -250,13 +250,14 @@ fn unrounded_operands(i: &mut Interp, value: &Value) -> Result<Result<Operands, 
         int: x.trunc() as u64,
         has_fraction: x.fract() != 0.0,
         fraction_is_one: false,
+        fraction: 0,
         exponent,
     }))
 }
 
 /// The integer operand of a digit string. A string too long for `u64` keeps its last 18 digits and
 /// stays large, which is all the rules look at.
-fn int_operand(digits: &str) -> u64 {
+pub(super) fn int_operand(digits: &str) -> u64 {
     let digits = digits.trim_start_matches('0');
     if digits.is_empty() {
         return 0;
@@ -282,6 +283,8 @@ fn select(i: &mut Interp, this: &Value, n: &Value) -> Result<Value, Value> {
         _ => "en".to_string(),
     };
     let lang = locale.split('-').next().unwrap_or("en");
+    let lang = if locale == "pt-PT" { "pt-PT" } else { lang };
+    let ordinal = matches!(o.borrow().props.get("__pr_type").map(|p| p.value()), Some(Value::Str(s)) if &*s == "ordinal");
     let rounded = stored_flag(&o, "__pr_round");
     let x = if rounded {
         operands(i, &o, stored_flag(&o, "__pr_zeros"), n)?
@@ -295,7 +298,20 @@ fn select(i: &mut Interp, this: &Value, n: &Value) -> Result<Value, Value> {
     let cat = match x {
         Ok(x) => {
             let e = if compact { x.exponent } else { 0 };
-            if rounded {
+            if ordinal {
+                match (lang, x.int % 10, x.int % 100) {
+                    _ if x.has_fraction => "other",
+                    ("en", 1, n) if n != 11 => "one",
+                    ("en", 2, n) if n != 12 => "two",
+                    ("en", 3, n) if n != 13 => "few",
+                    ("fr", _, _) if x.int == 1 => "one",
+                    _ => "other",
+                }
+            } else if lang == "sr" && x.has_fraction {
+                data::plural_cardinal(lang, x.fraction, false, e)
+            } else if lang == "da" && x.has_fraction && x.int <= 1 {
+                "one"
+            } else if rounded {
                 data::plural_cardinal_rounded(lang, x.int, x.has_fraction, x.fraction_is_one, e)
             } else {
                 data::plural_cardinal(lang, x.int, x.has_fraction, e)
@@ -325,6 +341,7 @@ fn select_range(i: &mut Interp, this: &Value, start: &Value, end: &Value) -> Res
         return Err(i.make_error("RangeError", "selectRange arguments must not be NaN"));
     }
     let cat = match y {
+        Ok(_) if matches!(lang, "en" | "tr") => "other",
         Ok(y) => data::plural_cardinal(lang, y.int, y.has_fraction, 0),
         Err(_) => "other",
     };
@@ -367,10 +384,16 @@ fn resolved_options(i: &mut Interp, this: Value, _a: &[Value]) -> Result<Value, 
         _ => "en".to_string(),
     };
     let lang = locale.split('-').next().unwrap_or("en").to_string();
-    let cats: Vec<Value> = data::plural_categories(&lang)
-        .iter()
-        .map(|s| Value::str(*s))
-        .collect();
+    let categories: &[&str] = if matches!(get("__pr_type"), Value::Str(s) if &*s == "ordinal") {
+        match lang.as_str() {
+            "en" => &["one", "two", "few", "other"],
+            "fr" => &["one", "other"],
+            _ => &["other"],
+        }
+    } else {
+        data::plural_categories(&lang)
+    };
+    let cats: Vec<Value> = categories.iter().map(|s| Value::str(*s)).collect();
     // pluralCategories precedes roundingMode in the resolvedOptions key order.
     set_data(&res, "pluralCategories", i.make_array(cats));
     set_data(&res, "roundingIncrement", get("__nf_roundingincrement"));

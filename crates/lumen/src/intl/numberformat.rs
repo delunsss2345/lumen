@@ -217,6 +217,12 @@ pub(super) struct RawDigits {
     mxsd: Option<u32>,
 }
 
+impl RawDigits {
+    pub(super) fn has_precision(&self) -> bool {
+        self.mnfd.is_some() || self.mxfd.is_some() || self.mnsd.is_some() || self.mxsd.is_some()
+    }
+}
+
 fn construct(i: &mut Interp, t: Value, a: &[Value]) -> Result<Value, Value> {
     // Legacy service: callable without `new` (returns a fresh instance either way).
     let requested = canonicalize_locale_list(i, &arg(a, 0))?;
@@ -759,6 +765,13 @@ pub(super) fn format_magnitude(x: &ExactDec, negative: bool, o: &Gc) -> String {
         }
         _ => round_fraction_dec(x, negative, min_frac, max_frac, increment, &mode),
     };
+    if get_str(o, "__nf_trailingzero") == "stripIfInteger" {
+        if let Some(dot) = s.find('.') {
+            if s[dot + 1..].bytes().all(|b| b == b'0') {
+                s.truncate(dot);
+            }
+        }
+    }
     // Pad integer digits to min_int.
     {
         let (int_part, frac_part) = match s.split_once('.') {
@@ -1287,7 +1300,24 @@ fn assemble_with_unit_pattern(
     let unit_pattern = if style == "unit" {
         // Swahili has one iff the rounded amount is an integer 1 with no visible fraction.
         // A compact or scientific mantissa of 1 is not one unit when its exponent is nonzero.
-        let category = if lang == "sw" {
+        let category = if lang == "ru" && finite {
+            // Apply the exponent to the displayed digits before testing the last two digits.
+            let scale = exponent.unwrap_or_else(|| compact.map_or(0, |(_, scale)| scale));
+            let fraction = frac_part.as_deref().unwrap_or("");
+            let places = scale - fraction.len() as i32;
+            if places < 0 {
+                "other"
+            } else {
+                let digits = format!("{int_part}{fraction}");
+                let tail = super::pluralrules::int_operand(&digits) % 100;
+                crate::intl::data::plural_cardinal(
+                    lang,
+                    tail * 10u64.pow(places.min(2) as u32),
+                    false,
+                    0,
+                )
+            }
+        } else if lang == "sw" {
             if finite
                 && int_part.trim_start_matches('0') == "1"
                 && frac_part.is_none()

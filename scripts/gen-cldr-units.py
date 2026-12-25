@@ -2,7 +2,7 @@
 """Generate crates/lumen/src/cldr_units.rs from CLDR unit display patterns.
 
 Source: unicode-org/cldr-json, package `cldr-units-full` (CLDR 48.2.0).
-For each locale we read `<loc>/units.json` and emit the `unitPattern-count-{one,other} (all categories for Arabic)`
+For each locale we read `<loc>/units.json` and emit the `unitPattern-count-{one,other} (all categories for Arabic and Russian)`
 strings for the ECMA-402 sanctioned single units, across the long/short/narrow styles.
 
 The CLDR key for a sanctioned unit is category-prefixed (e.g. `duration-second`,
@@ -87,7 +87,7 @@ def main():
                 entry = section.get(keys[unit])
                 if not entry:
                     continue
-                for count in (["zero", "one", "two", "few", "many", "other"] if loc == "ar" else COUNTS):
+                for count in (["zero", "one", "two", "few", "many", "other"] if loc in ("ar", "ru") else COUNTS):
                     pat = entry.get(f"unitPattern-count-{count}")
                     if pat is None:
                         continue
