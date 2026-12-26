@@ -25,17 +25,58 @@ function makePath(sep, isWin) {
   // Minimatch-compatible subset: *, ?, [...] (with ! / ^ negation), {a,b}, and ** as a whole
   // segment. Like Node (windowsPathsNoEscape), backslashes in the PATTERN are separators, not
   // escapes; wildcards don't match a leading dot; ** never crosses a dot segment and, when
-  // trailing, must match at least one segment. Braces spanning a '/' are not supported.
+  // trailing, must match at least one segment. Whole-pattern alternatives may span separators.
   const GLOBSTAR = Symbol("globstar");
   const escRe = (ch) => (".*+?^${}()|[]\\".includes(ch) ? "\\" + ch : ch);
 
+  // Split only braces that enclose the entire pattern or component. Keep
+  // embedded alternatives in the segment regexp instead of multiplying paths.
+  function alternatives(pattern) {
+    const pending = [pattern];
+    const result = [];
+    while (pending.length) {
+      const part = pending.pop();
+      if (!part.startsWith("{") || !part.endsWith("}")) {
+        if (part || !pattern) result.push(part);
+        continue;
+      }
+      let depth = 0;
+      let start = 1;
+      const choices = [];
+      for (let i = 1; i < part.length - 1; i++) {
+        const ch = part[i];
+        if (ch === "[") {
+          const end = part.indexOf("]", i + 2);
+          if (end >= 0) i = end;
+        } else if (ch === "{") depth++;
+        else if (ch === "}") {
+          if (--depth < 0) break;
+        } else if (ch === "," && !depth) {
+          choices.push(part.slice(start, i));
+          start = i + 1;
+        }
+      }
+      if (depth || !choices.length) result.push(part);
+      else {
+        pending.push(part.slice(start, -1));
+        for (const choice of choices) pending.push(choice);
+      }
+    }
+    return result;
+  }
+
   function segToRegExp(seg) {
+    seg = seg.replace(/\[\.\]/g, ".");
     let re = "";
     let braceDepth = 0;
     let i = 0;
     while (i < seg.length) {
       const c = seg[i];
-      if (c === "*") { re += "[^/]*"; i++; continue; }
+      if (c === "*") {
+        re += "[^/]*";
+        while (seg[i] === "*") i++;
+        continue;
+      }
       if (c === "?") { re += "[^/]"; i++; continue; }
       if (c === "[") {
         const close = seg.indexOf("]", i + 2); // first ']' is literal when the class would be empty
@@ -53,7 +94,9 @@ function makePath(sep, isWin) {
       re += escRe(c);
       i++;
     }
-    const guard = !seg || seg[0] === "." ? "" : "(?!\\.|$)";
+    let guard = "";
+    if (seg && seg[0] !== ".") guard = "(?!\\.|$)";
+    else if (seg !== "." && seg !== "..") guard = "(?!\\.{1,2}$)";
     try {
       return new RegExp("^" + guard + re + "$");
     } catch (err) {
@@ -61,6 +104,23 @@ function makePath(sep, isWin) {
       // An invalid character range never matches.
       return /^(?!)/;
     }
+  }
+
+  function globParts(value, isPattern) {
+    const raw = value.split(/\/+/);
+    const parts = [];
+    for (let i = 0; i < raw.length; i++) {
+      const part = raw[i];
+      if (part === "." && i && i < raw.length - 1) continue;
+      const prev = parts[parts.length - 1];
+      if (part === ".." && prev && prev !== "." && prev !== ".." &&
+          !(isPattern && prev === "**")) {
+        parts.pop();
+      } else {
+        parts.push(part);
+      }
+    }
+    return parts.length ? parts : [""];
   }
 
   function matchSegs(parts, pattern) {
@@ -77,7 +137,7 @@ function makePath(sep, isWin) {
           for (let j = start; j < parts.length && !parts[j].startsWith("."); j++) {
             next.push(j + 1);
           }
-        } else if (start < parts.length && segment.test(parts[start])) {
+        } else if (start < parts.length && segment.some((re) => re.test(parts[start]))) {
           next.push(start + 1);
         }
       }
@@ -265,9 +325,13 @@ function makePath(sep, isWin) {
       pathString(p);
       pathString(pattern, "pattern");
       if (pattern === "") return p === "";
-      const segments = pattern.replace(/\\/g, "/").split(/\/+/);
-      const parts = (isWin ? p.replace(/\\/g, "/") : p).split(/\/+/);
-      return matchSegs(parts, segments.map((s) => s === "**" ? GLOBSTAR : segToRegExp(s)));
+      const parts = globParts(isWin ? p.replace(/\\/g, "/") : p, false);
+      for (const choice of alternatives(pattern.replace(/\\/g, "/"))) {
+        const segments = globParts(choice, true);
+        const compiled = segments.map((s) => s === "**" ? GLOBSTAR : alternatives(s).map(segToRegExp));
+        if (matchSegs(parts, compiled)) return true;
+      }
+      return false;
     },
     toNamespacedPath(p) {
       if (!isWin || typeof p !== "string" || !p) return p;

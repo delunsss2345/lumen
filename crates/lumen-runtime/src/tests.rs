@@ -3039,6 +3039,34 @@ fn path_glob_segments_and_directory_boundaries() {
 }
 
 #[test]
+fn path_glob_alternatives_and_dot_components() {
+    let (mut rt, out, _) = test_runtime();
+    eval_ok(
+        &mut rt,
+        r#"
+        const p = require("node:path").posix;
+        console.log(p.matchesGlob(".env", "{a,{b,.env}}"), p.matchesGlob(".env", "{a,*}"));
+        console.log(p.matchesGlob("src/.env", "src/{.env,*}"), p.matchesGlob(".env", "[.]env"));
+        console.log(p.matchesGlob("src/a", "{src/a,lib/b}"), p.matchesGlob("lib/b", "{src/a,lib/b}"));
+        console.log(p.matchesGlob(".", ".*"), p.matchesGlob("..", "..*"));
+        console.log(p.matchesGlob("a/../b", "b"), p.matchesGlob("a/./b", "a/b"));
+        console.log(p.matchesGlob("b", "a/../b"), p.matchesGlob("./b", "b"));
+        "#,
+    );
+    assert_eq!(
+        out.lines(),
+        [
+            "true false",
+            "true true",
+            "true true",
+            "false false",
+            "true true",
+            "true false",
+        ]
+    );
+}
+
+#[test]
 fn node_paths_and_disposable_directories() {
     let dir = TempDir::new("dispose");
     let prefix = dir.path("temp-");
