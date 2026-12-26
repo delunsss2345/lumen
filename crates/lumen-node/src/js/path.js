@@ -87,8 +87,13 @@ function makePath(sep, isWin) {
     return value;
   }
 
-  function winRoot(p) {
+  function winRoot(p, lexical = false) {
     const unc = /^[\\/]{2}([^\\/]+)[\\/]+([^\\/]+)[\\/]?/.exec(p);
+    // Namespace markers are devices themselves. Only parsing treats the
+    // following component as part of the literal root.
+    if (unc && !lexical && (unc[1] === "." || unc[1] === "?")) {
+      return { device: "\\\\" + unc[1], root: p.slice(0, 4), absolute: true };
+    }
     if (unc) return { device: "\\\\" + unc[1] + "\\" + unc[2], root: unc[0], absolute: true };
     const drive = /^[a-zA-Z]:/.test(p) ? p.slice(0, 2) : "";
     const absolute = isAbs(p);
@@ -96,7 +101,7 @@ function makePath(sep, isWin) {
   }
 
   function winParts(p) {
-    const { root } = winRoot(p);
+    const { root } = winRoot(p, true);
     const tail = p.slice(root.length).replace(/[\\/]+$/, "");
     const i = Math.max(tail.lastIndexOf("/"), tail.lastIndexOf("\\"));
     return { root, dir: i < 0 ? root : root + tail.slice(0, i), base: tail.slice(i + 1) };
@@ -115,6 +120,10 @@ function makePath(sep, isWin) {
       let parts = normalizeArray(p.split(splitRe), !absolute).join(sep);
       if (!parts && !absolute) parts = ".";
       if (parts && trailing) parts += sep;
+      // A relative path must stay relative even if removing ".." exposes a drive.
+      if (!absolute && !device && (/^[a-zA-Z]:/.test(parts) || /:([\\/]|$)/.test(p))) {
+        return "." + sep + parts;
+      }
       return device + (absolute ? sep : "") + parts;
     },
     join(...args) {
@@ -168,6 +177,11 @@ function makePath(sep, isWin) {
       } else {
         base = __node.pathBasenamePosix(p);
       }
+      if (ext && ext.length <= p.length && ext.length > base.length && ext.endsWith(base)) {
+        const end = p.replace(isWin ? /[\\/]+$/ : /\/+$/, "").length;
+        if (!base) return isWin ? p.replace(/^[a-zA-Z]:/, "") : p;
+        return p.slice(end - base.length);
+      }
       if (ext && base.endsWith(ext) && base !== ext) base = base.slice(0, -ext.length);
       return base;
     },
@@ -184,15 +198,22 @@ function makePath(sep, isWin) {
         const ext = dot <= 0 || base === ".." ? "" : base.slice(dot);
         return { root, dir, base, ext, name: base.slice(0, base.length - ext.length) };
       }
-      const root = isAbs(p) ? sep : "";
-      const dir = splitRe.test(p.replace(isWin ? /[\\/]+$/ : /\/+$/, "")) || root ? path.dirname(p) : "";
-      const base = path.basename(p);
-      const ext = path.extname(base);
-      return { root, dir, base, ext, name: ext ? base.slice(0, -ext.length) : base };
+      const root = p.startsWith("/") ? "/" : "";
+      const tail = p.replace(/\/+$/, "");
+      const i = tail.lastIndexOf("/");
+      const dir = i > 0 ? tail.slice(0, i) : root;
+      const base = tail.slice(i + 1);
+      const ext = tail === "/.." ? "." : path.extname(base);
+      return { root, dir, base, ext, name: base.slice(0, base.length - ext.length) };
     },
     format(obj) {
+      if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+        const error = new TypeError('The "pathObject" argument must be of type object');
+        error.code = "ERR_INVALID_ARG_TYPE";
+        throw error;
+      }
       const dir = obj.dir || obj.root || "";
-      const ext = obj.ext || "";
+      const ext = obj.ext ? String(obj.ext) : "";
       const base = obj.base || (obj.name || "") + (ext && !ext.startsWith(".") ? "." : "") + ext;
       if (!dir) return base;
       return dir === obj.root ? dir + base : dir + sep + base;
@@ -200,14 +221,33 @@ function makePath(sep, isWin) {
     relative(from, to) {
       from = path.resolve(pathString(from, "from"));
       to = path.resolve(pathString(to, "to"));
-      if (from === to) return "";
+      if (from === to || (isWin && from.toLowerCase() === to.toLowerCase())) return "";
       if (!isWin && typeof from === "string" && typeof to === "string")
         return __node.pathRelativePosix(from, to);
       const fromParts = from.split(splitRe).filter(Boolean);
       const toParts = to.split(splitRe).filter(Boolean);
       let i = 0;
       while (i < fromParts.length && i < toParts.length && fromParts[i].toLowerCase() === toParts[i].toLowerCase()) i++;
-      if (!i && fromParts.length && toParts.length) return to;
+      if (!i && fromParts.length && toParts.length) {
+        // Node compares the first component without leading separators. A
+        // complete string prefix is distinct from two different devices.
+        const a = fromParts.join(sep).toLowerCase();
+        const target = toParts.join(sep);
+        const b = target.toLowerCase();
+        if (b.startsWith(a)) return a.length === 2 ? target.slice(2) : ".." + target;
+        if (!a.startsWith(b)) return to;
+        if (b.length === 2) {
+          return a.length <= 3 ? "" : a.slice(4).split(sep).map(() => "..").join(sep);
+        }
+        return fromParts.map(() => "..").join(sep) + target;
+      }
+      // A share root retains its final separator when reached from its host.
+      if (i === fromParts.length && to.endsWith(sep) && i < toParts.length && i > 0) {
+        return toParts.slice(i).join(sep) + sep;
+      }
+      if (i && i === fromParts.length && i === toParts.length) {
+        return ".." + sep + toParts[i - 1];
+      }
       const up = fromParts.slice(i).map(() => "..");
       return [...up, ...toParts.slice(i)].join(sep);
     },
@@ -218,14 +258,13 @@ function makePath(sep, isWin) {
       const pSegs = (isWin ? p.replace(/\\/g, "/") : p).split("/");
       return matchSegs(pSegs, 0, gSegs, 0);
     },
-    // Long-path form on win32 (\\?\C:\… / \\?\UNC\…); a pass-through on posix. Unlike Node we
-    // prefix without resolving against the (posix) cwd.
     toNamespacedPath(p) {
-      if (!isWin || typeof p !== "string" || p.length === 0) return p;
-      if (p.startsWith("\\\\?\\") || p.startsWith("\\\\.\\")) return p;
-      if (/^[a-zA-Z]:[\\/]/.test(p)) return "\\\\?\\" + p;
-      if (/^[\\/][\\/]/.test(p)) return "\\\\?\\UNC\\" + p.slice(2);
-      return p;
+      if (!isWin || typeof p !== "string" || !p) return p;
+      const resolved = path.resolve(p);
+      if (resolved.length <= 2) return p;
+      if (/^\\\\[^?.]/.test(resolved)) return "\\\\?\\UNC\\" + resolved.slice(2);
+      if (/^[a-zA-Z]:\\/.test(resolved)) return "\\\\?\\" + resolved;
+      return resolved;
     },
   };
   path._makeLong = path.toNamespacedPath; // legacy alias Node still exports

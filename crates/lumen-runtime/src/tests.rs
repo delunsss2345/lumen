@@ -2955,6 +2955,60 @@ fn path_invalid_arguments_and_exact_suffix() {
 }
 
 #[test]
+fn win32_namespaces_and_relative_drives() {
+    let (mut rt, out, _) = test_runtime();
+    eval_ok(
+        &mut rt,
+        r#"
+        const w = require("node:path").win32;
+        console.log(w.toNamespacedPath("C:/work/../lib"));
+        console.log(w.toNamespacedPath("//host/share"));
+        console.log(w.toNamespacedPath("//./pipe/test"));
+        console.log(w.normalize("//?/C:/x/../y"));
+        console.log(w.normalize("a/../C:foo"));
+        console.log(w.join("a", "C:/b"));
+        console.log(w.relative("/a", "/a.b"));
+        console.log(w.relative("/a", "//a/b"));
+        console.log(w.relative("//a/b", "/a/b"));
+        "#,
+    );
+    assert_eq!(
+        out.lines(),
+        [
+            r"\\?\C:\lib",
+            r"\\?\UNC\host\share\",
+            r"\\.\pipe\test",
+            r"\\?\C:\y",
+            r".\C:foo",
+            r".\a\C:\b",
+            "..a.b",
+            r"b\",
+            r"..\b",
+        ]
+    );
+}
+
+#[test]
+fn path_parse_format_and_suffix_boundaries() {
+    let (mut rt, out, _) = test_runtime();
+    eval_ok(
+        &mut rt,
+        r#"
+        const p = require("node:path").posix;
+        console.log(p.parse("//file").dir, p.parse("///file").dir);
+        console.log(p.parse("/..").ext, p.parse("//..").ext === "");
+        console.log(p.basename("b/c/", "abc"), p.basename("/", "a"));
+        console.log(p.format({name:"file", ext:42}));
+        try { p.format([]); } catch (e) { console.log(e.code); }
+        "#,
+    );
+    assert_eq!(
+        out.lines(),
+        ["/ //", ". true", "c/ /", "file.42", "ERR_INVALID_ARG_TYPE"]
+    );
+}
+
+#[test]
 fn node_paths_and_disposable_directories() {
     let dir = TempDir::new("dispose");
     let prefix = dir.path("temp-");
