@@ -2860,6 +2860,213 @@ fn node_os_live_host_data() {
 }
 
 #[test]
+fn win32_paths_preserve_drives_and_shares() {
+    let (mut rt, out, _) = test_runtime();
+    eval_ok(
+        &mut rt,
+        r#"
+        const win = require("node:path").win32;
+        console.log(win.normalize("C:/a/../../b"));
+        console.log(win.normalize("D:foo/../bar"));
+        console.log(win.normalize("D:"));
+        console.log(win.normalize("\\\\host\\share\\..\\file"));
+        console.log(win.join("//host", "share", ".."));
+        console.log(win.join("/", "/a", "b", ".."));
+        "#,
+    );
+    assert_eq!(
+        out.lines(),
+        [
+            r"C:\b",
+            "D:bar",
+            "D:.",
+            r"\\host\share\file",
+            r"\\host\share\",
+            r"\a"
+        ]
+    );
+}
+
+#[test]
+fn win32_paths_resolve_and_parse_roots() {
+    let (mut rt, out, _) = test_runtime();
+    eval_ok(
+        &mut rt,
+        r#"
+        const win = require("node:path").win32;
+        console.log(win.resolve("C:/work", "../src", "app.js"));
+        console.log(win.resolve("C:/work", "/src"));
+        console.log(win.resolve("//host/share", "../../file"));
+        console.log(win.relative("C:/Src/lib", "c:/src/App.js"));
+        console.log(win.relative("C:/Src", "D:/Data"));
+        console.log(win.relative("C:/Src", "c:/src") === "");
+        console.log(win.dirname("C:/file"), win.basename("C:foo"));
+        const file = win.parse("C:foo.txt");
+        console.log(file.root, file.dir, file.name, file.ext);
+        const share = win.parse("//host/share");
+        console.log(share.root, share.base === "");
+        "#,
+    );
+    assert_eq!(
+        out.lines(),
+        [
+            r"C:\src\app.js",
+            r"C:\src",
+            r"\\host\share\file",
+            r"..\App.js",
+            r"D:\Data",
+            "true",
+            "C:/ foo",
+            "C: C: foo .txt",
+            "//host/share true",
+        ]
+    );
+}
+
+#[test]
+fn path_invalid_arguments_and_exact_suffix() {
+    let (mut rt, out, _) = test_runtime();
+    eval_ok(
+        &mut rt,
+        r#"
+        const path = require("node:path");
+        for (const p of [path.posix, path.win32]) {
+          console.log(p.basename("file", "file") === "", p.basename("/file", "file"));
+          for (const call of [() => p.parse(null), () => p.join("dir", 42), () => p.basename("a", false)]) {
+            try { call(); } catch (err) { console.log(err.code); }
+          }
+        }
+        "#,
+    );
+    let invalid = "ERR_INVALID_ARG_TYPE";
+    assert_eq!(
+        out.lines(),
+        [
+            "true file",
+            invalid,
+            invalid,
+            invalid,
+            "true file",
+            invalid,
+            invalid,
+            invalid
+        ]
+    );
+}
+
+#[test]
+fn win32_namespaces_and_relative_drives() {
+    let (mut rt, out, _) = test_runtime();
+    eval_ok(
+        &mut rt,
+        r#"
+        const w = require("node:path").win32;
+        console.log(w.toNamespacedPath("C:/work/../lib"));
+        console.log(w.toNamespacedPath("//host/share"));
+        console.log(w.toNamespacedPath("//./pipe/test"));
+        console.log(w.normalize("//?/C:/x/../y"));
+        console.log(w.normalize("a/../C:foo"));
+        console.log(w.join("a", "C:/b"));
+        console.log(w.relative("/a", "/a.b"));
+        console.log(w.relative("/a", "//a/b"));
+        console.log(w.relative("//a/b", "/a/b"));
+        "#,
+    );
+    assert_eq!(
+        out.lines(),
+        [
+            r"\\?\C:\lib",
+            r"\\?\UNC\host\share\",
+            r"\\.\pipe\test",
+            r"\\?\C:\y",
+            r".\C:foo",
+            r".\a\C:\b",
+            "..a.b",
+            r"b\",
+            r"..\b",
+        ]
+    );
+}
+
+#[test]
+fn path_parse_format_and_suffix_boundaries() {
+    let (mut rt, out, _) = test_runtime();
+    eval_ok(
+        &mut rt,
+        r#"
+        const p = require("node:path").posix;
+        console.log(p.parse("//file").dir, p.parse("///file").dir);
+        console.log(p.parse("/..").ext, p.parse("//..").ext === "");
+        console.log(p.basename("b/c/", "abc"), p.basename("/", "a"));
+        console.log(p.format({name:"file", ext:42}));
+        try { p.format([]); } catch (e) { console.log(e.code); }
+        "#,
+    );
+    assert_eq!(
+        out.lines(),
+        ["/ //", ". true", "c/ /", "file.42", "ERR_INVALID_ARG_TYPE"]
+    );
+}
+
+#[test]
+fn path_glob_segments_and_directory_boundaries() {
+    let (mut rt, out, _) = test_runtime();
+    eval_ok(
+        &mut rt,
+        r#"
+        const p = require("node:path").posix;
+        console.log(p.matchesGlob("a///b/", "a/b"), p.matchesGlob("a/b", "a//b"));
+        console.log(p.matchesGlob("", "*"), p.matchesGlob("a/", "a/*"));
+        console.log(p.matchesGlob("a/", "a/**"), p.matchesGlob("a", "a/**"));
+        console.log(p.matchesGlob("a/b/", "a/**/**/b"), p.matchesGlob("a/.x/b", "a/**/b"));
+        console.log(p.matchesGlob("a/z", "a/[z-a]"), p.matchesGlob("/", ""));
+        console.log(p.matchesGlob("x/".repeat(20) + "y", "**/x/".repeat(10) + "z"));
+        try { p.matchesGlob("a", null); } catch (e) { console.log(e.code); }
+        "#,
+    );
+    assert_eq!(
+        out.lines(),
+        [
+            "true true",
+            "false false",
+            "true false",
+            "true false",
+            "false false",
+            "false",
+            "ERR_INVALID_ARG_TYPE",
+        ]
+    );
+}
+
+#[test]
+fn path_glob_alternatives_and_dot_components() {
+    let (mut rt, out, _) = test_runtime();
+    eval_ok(
+        &mut rt,
+        r#"
+        const p = require("node:path").posix;
+        console.log(p.matchesGlob(".env", "{a,{b,.env}}"), p.matchesGlob(".env", "{a,*}"));
+        console.log(p.matchesGlob("src/.env", "src/{.env,*}"), p.matchesGlob(".env", "[.]env"));
+        console.log(p.matchesGlob("src/a", "{src/a,lib/b}"), p.matchesGlob("lib/b", "{src/a,lib/b}"));
+        console.log(p.matchesGlob(".", ".*"), p.matchesGlob("..", "..*"));
+        console.log(p.matchesGlob("a/../b", "b"), p.matchesGlob("a/./b", "a/b"));
+        console.log(p.matchesGlob("b", "a/../b"), p.matchesGlob("./b", "b"));
+        "#,
+    );
+    assert_eq!(
+        out.lines(),
+        [
+            "true false",
+            "true true",
+            "true true",
+            "false false",
+            "true true",
+            "true false",
+        ]
+    );
+}
+
+#[test]
 fn node_paths_and_disposable_directories() {
     let dir = TempDir::new("dispose");
     let prefix = dir.path("temp-");
