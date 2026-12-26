@@ -53,29 +53,39 @@ function makePath(sep, isWin) {
       re += escRe(c);
       i++;
     }
-    return new RegExp("^" + (seg[0] === "." ? "" : "(?!\\.)") + re + "$");
+    const guard = !seg || seg[0] === "." ? "" : "(?!\\.|$)";
+    try {
+      return new RegExp("^" + guard + re + "$");
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+      // An invalid character range never matches.
+      return /^(?!)/;
+    }
   }
 
-  function matchSegs(pSegs, pi, gSegs, gi) {
-    while (gi < gSegs.length) {
-      const g = gSegs[gi];
-      if (g === GLOBSTAR) {
-        if (gi === gSegs.length - 1) {
-          if (pi >= pSegs.length) return false; // trailing ** needs something to match
-          for (; pi < pSegs.length; pi++) if (pSegs[pi].startsWith(".")) return false;
-          return true;
+  function matchSegs(parts, pattern) {
+    // Keep the reachable path offsets after each pattern segment. A globstar
+    // can extend each match until a hidden component, without recursive retries.
+    let offsets = [0];
+    for (let i = 0; i < pattern.length; i++) {
+      const segment = pattern[i];
+      const next = [];
+      for (const start of offsets) {
+        if (segment === GLOBSTAR) {
+          if (next.length && start <= next[next.length - 1]) continue;
+          if (i + 1 < pattern.length) next.push(start);
+          for (let j = start; j < parts.length && !parts[j].startsWith("."); j++) {
+            next.push(j + 1);
+          }
+        } else if (start < parts.length && segment.test(parts[start])) {
+          next.push(start + 1);
         }
-        for (let k = pi; k <= pSegs.length; k++) {
-          if (matchSegs(pSegs, k, gSegs, gi + 1)) return true;
-          if (k < pSegs.length && pSegs[k].startsWith(".")) break;
-        }
-        return false;
       }
-      if (pi >= pSegs.length || !g.test(pSegs[pi])) return false;
-      pi++;
-      gi++;
+      if (!next.length) return false;
+      offsets = next;
     }
-    return pi === pSegs.length;
+    return offsets.includes(parts.length) ||
+      (parts[parts.length - 1] === "" && offsets.includes(parts.length - 1));
   }
 
   function pathString(value, name = "path") {
@@ -252,11 +262,12 @@ function makePath(sep, isWin) {
       return [...up, ...toParts.slice(i)].join(sep);
     },
     matchesGlob(p, pattern) {
-      if (typeof p !== "string") throw new TypeError('The "path" argument must be of type string');
-      if (typeof pattern !== "string") throw new TypeError('The "pattern" argument must be of type string');
-      const gSegs = pattern.replace(/\\/g, "/").split("/").map((s) => (s === "**" ? GLOBSTAR : segToRegExp(s)));
-      const pSegs = (isWin ? p.replace(/\\/g, "/") : p).split("/");
-      return matchSegs(pSegs, 0, gSegs, 0);
+      pathString(p);
+      pathString(pattern, "pattern");
+      if (pattern === "") return p === "";
+      const segments = pattern.replace(/\\/g, "/").split(/\/+/);
+      const parts = (isWin ? p.replace(/\\/g, "/") : p).split(/\/+/);
+      return matchSegs(parts, segments.map((s) => s === "**" ? GLOBSTAR : segToRegExp(s)));
     },
     toNamespacedPath(p) {
       if (!isWin || typeof p !== "string" || !p) return p;

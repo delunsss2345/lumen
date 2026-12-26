@@ -3009,6 +3009,36 @@ fn path_parse_format_and_suffix_boundaries() {
 }
 
 #[test]
+fn path_glob_segments_and_directory_boundaries() {
+    let (mut rt, out, _) = test_runtime();
+    eval_ok(
+        &mut rt,
+        r#"
+        const p = require("node:path").posix;
+        console.log(p.matchesGlob("a///b/", "a/b"), p.matchesGlob("a/b", "a//b"));
+        console.log(p.matchesGlob("", "*"), p.matchesGlob("a/", "a/*"));
+        console.log(p.matchesGlob("a/", "a/**"), p.matchesGlob("a", "a/**"));
+        console.log(p.matchesGlob("a/b/", "a/**/**/b"), p.matchesGlob("a/.x/b", "a/**/b"));
+        console.log(p.matchesGlob("a/z", "a/[z-a]"), p.matchesGlob("/", ""));
+        console.log(p.matchesGlob("x/".repeat(20) + "y", "**/x/".repeat(10) + "z"));
+        try { p.matchesGlob("a", null); } catch (e) { console.log(e.code); }
+        "#,
+    );
+    assert_eq!(
+        out.lines(),
+        [
+            "true true",
+            "false false",
+            "true false",
+            "true false",
+            "false false",
+            "false",
+            "ERR_INVALID_ARG_TYPE",
+        ]
+    );
+}
+
+#[test]
 fn node_paths_and_disposable_directories() {
     let dir = TempDir::new("dispose");
     let prefix = dir.path("temp-");
