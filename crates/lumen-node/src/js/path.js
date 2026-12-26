@@ -78,25 +78,39 @@ function makePath(sep, isWin) {
     return pi === pSegs.length;
   }
 
+  function pathString(value, name = "path") {
+    if (typeof value !== "string") {
+      const error = new TypeError('The "' + name + '" argument must be of type string');
+      error.code = "ERR_INVALID_ARG_TYPE";
+      throw error;
+    }
+    return value;
+  }
+
+  function winRoot(p) {
+    const unc = /^[\\/]{2}([^\\/]+)[\\/]+([^\\/]+)[\\/]?/.exec(p);
+    if (unc) return { device: "\\\\" + unc[1] + "\\" + unc[2], root: unc[0], absolute: true };
+    const drive = /^[a-zA-Z]:/.test(p) ? p.slice(0, 2) : "";
+    const absolute = isAbs(p);
+    return { device: drive, root: p.slice(0, drive.length + (absolute ? 1 : 0)), absolute };
+  }
+
+  function winParts(p) {
+    const { root } = winRoot(p);
+    const tail = p.slice(root.length).replace(/[\\/]+$/, "");
+    const i = Math.max(tail.lastIndexOf("/"), tail.lastIndexOf("\\"));
+    return { root, dir: i < 0 ? root : root + tail.slice(0, i), base: tail.slice(i + 1) };
+  }
+
   const path = {
     sep,
     delimiter: isWin ? ";" : ":",
-    isAbsolute: isAbs,
+    isAbsolute(p) { return isAbs(pathString(p)); },
     normalize(p) {
-      p = String(p);
+      pathString(p);
       if (p.length === 0) return ".";
-      const absolute = isAbs(p);
-      let device = "";
-      if (isWin) {
-        const unc = /^[\\/]{2}([^\\/]+)[\\/]+([^\\/]+)/.exec(p);
-        if (unc) {
-          device = sep + sep + unc[1] + sep + unc[2];
-          p = p.slice(unc[0].length);
-        } else if (/^[a-zA-Z]:/.test(p)) {
-          device = p.slice(0, 2);
-          p = p.slice(2);
-        }
-      }
+      const { device, root, absolute } = winRoot(p);
+      p = p.slice(root.length);
       const trailing = p.endsWith("/") || (isWin && p.endsWith("\\"));
       let parts = normalizeArray(p.split(splitRe), !absolute).join(sep);
       if (!parts && !absolute) parts = ".";
@@ -104,7 +118,7 @@ function makePath(sep, isWin) {
       return device + (absolute ? sep : "") + parts;
     },
     join(...args) {
-      const paths = args.filter((a) => a != null && a !== "");
+      const paths = args.filter((a, i) => pathString(a, "paths[" + i + "]") !== "");
       if (!paths.length) return ".";
       let joined = paths.join(sep);
       // Joining a root with another separator must not create a UNC share.
@@ -114,32 +128,42 @@ function makePath(sep, isWin) {
       return path.normalize(joined);
     },
     resolve(...args) {
-      let resolved = "";
+      let device = "";
       let absolute = false;
-      for (let i = args.length - 1; i >= 0 && !absolute; i--) {
-        const p = i >= 0 ? String(args[i]) : "";
-        if (p === "") continue;
-        resolved = p + sep + resolved;
-        absolute = isAbs(p);
+      let tail = "";
+      for (let i = args.length - 1; i >= -1; i--) {
+        let p = i < 0 ? process.cwd() : pathString(args[i], "paths[" + i + "]");
+        if (!p) continue;
+        // Windows keeps a separate working directory for each drive.
+        if (i < 0 && device) {
+          p = process.env["=" + device] || p;
+          const cwdDevice = winRoot(p).device;
+          if (cwdDevice && cwdDevice.toLowerCase() !== device.toLowerCase()) p = device + sep;
+        }
+        const part = winRoot(p);
+        if (part.device) {
+          if (device && device.toLowerCase() !== part.device.toLowerCase()) continue;
+          device = device || part.device;
+        }
+        if (!absolute) {
+          tail = p.slice(part.root.length) + sep + tail;
+          absolute = part.absolute;
+        }
+        if (absolute && device) break;
       }
-      if (!absolute) resolved = (isWin ? "" : process.cwd()) + sep + resolved;
-      const parts = normalizeArray(resolved.split(splitRe), !absolute).join(sep);
-      return absolute ? sep + parts : parts || ".";
+      const parts = normalizeArray(tail.split(splitRe), !absolute).join(sep);
+      return device + (absolute ? sep : "") + parts || ".";
     },
     dirname(p) {
-      p = String(p);
-      const parts = p.split(splitRe);
-      while (parts.length && parts[parts.length - 1] === "") parts.pop();
-      if (parts.length <= 1) return isAbs(p) ? sep : ".";
-      parts.pop();
-      const d = parts.join(sep);
-      return d === "" ? (isAbs(p) ? sep : ".") : d;
+      return winParts(pathString(p)).dir || ".";
     },
     basename(p, ext) {
-      p = String(p);
+      pathString(p);
+      if (ext !== undefined) pathString(ext, "suffix");
+      if (p === ext) return "";
       let base;
       if (isWin) {
-        const parts = p.split(splitRe).filter((x) => x !== "");
+        const parts = p.replace(/^[a-zA-Z]:/, "").split(splitRe).filter(Boolean);
         base = parts.length ? parts[parts.length - 1] : "";
       } else {
         base = __node.pathBasenamePosix(p);
@@ -148,11 +172,18 @@ function makePath(sep, isWin) {
       return base;
     },
     extname(p) {
-      const base = path.basename(String(p));
+      const base = path.basename(p);
       const i = base.lastIndexOf(".");
       return i <= 0 || base === ".." ? "" : base.slice(i);
     },
     parse(p) {
+      pathString(p);
+      if (isWin) {
+        const { root, dir, base } = winParts(p);
+        const dot = base.lastIndexOf(".");
+        const ext = dot <= 0 || base === ".." ? "" : base.slice(dot);
+        return { root, dir, base, ext, name: base.slice(0, base.length - ext.length) };
+      }
       const root = isAbs(p) ? sep : "";
       const dir = splitRe.test(p.replace(isWin ? /[\\/]+$/ : /\/+$/, "")) || root ? path.dirname(p) : "";
       const base = path.basename(p);
@@ -167,17 +198,18 @@ function makePath(sep, isWin) {
       return dir === obj.root ? dir + base : dir + sep + base;
     },
     relative(from, to) {
-      from = path.resolve(from);
-      to = path.resolve(to);
+      from = path.resolve(pathString(from, "from"));
+      to = path.resolve(pathString(to, "to"));
       if (from === to) return "";
       if (!isWin && typeof from === "string" && typeof to === "string")
         return __node.pathRelativePosix(from, to);
       const fromParts = from.split(splitRe).filter(Boolean);
       const toParts = to.split(splitRe).filter(Boolean);
       let i = 0;
-      while (i < fromParts.length && i < toParts.length && fromParts[i] === toParts[i]) i++;
+      while (i < fromParts.length && i < toParts.length && fromParts[i].toLowerCase() === toParts[i].toLowerCase()) i++;
+      if (!i && fromParts.length && toParts.length) return to;
       const up = fromParts.slice(i).map(() => "..");
-      return [...up, ...toParts.slice(i)].join(sep) || ".";
+      return [...up, ...toParts.slice(i)].join(sep);
     },
     matchesGlob(p, pattern) {
       if (typeof p !== "string") throw new TypeError('The "path" argument must be of type string');

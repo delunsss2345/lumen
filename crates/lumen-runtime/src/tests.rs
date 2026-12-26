@@ -2876,7 +2876,81 @@ fn win32_paths_preserve_drives_and_shares() {
     );
     assert_eq!(
         out.lines(),
-        [r"C:\b", "D:bar", "D:.", r"\\host\share\file", r"\\host\share\", r"\a"]
+        [
+            r"C:\b",
+            "D:bar",
+            "D:.",
+            r"\\host\share\file",
+            r"\\host\share\",
+            r"\a"
+        ]
+    );
+}
+
+#[test]
+fn win32_paths_resolve_and_parse_roots() {
+    let (mut rt, out, _) = test_runtime();
+    eval_ok(
+        &mut rt,
+        r#"
+        const win = require("node:path").win32;
+        console.log(win.resolve("C:/work", "../src", "app.js"));
+        console.log(win.resolve("C:/work", "/src"));
+        console.log(win.resolve("//host/share", "../../file"));
+        console.log(win.relative("C:/Src/lib", "c:/src/App.js"));
+        console.log(win.relative("C:/Src", "D:/Data"));
+        console.log(win.relative("C:/Src", "c:/src") === "");
+        console.log(win.dirname("C:/file"), win.basename("C:foo"));
+        const file = win.parse("C:foo.txt");
+        console.log(file.root, file.dir, file.name, file.ext);
+        const share = win.parse("//host/share");
+        console.log(share.root, share.base === "");
+        "#,
+    );
+    assert_eq!(
+        out.lines(),
+        [
+            r"C:\src\app.js",
+            r"C:\src",
+            r"\\host\share\file",
+            r"..\App.js",
+            r"D:\Data",
+            "true",
+            "C:/ foo",
+            "C: C: foo .txt",
+            "//host/share true",
+        ]
+    );
+}
+
+#[test]
+fn path_invalid_arguments_and_exact_suffix() {
+    let (mut rt, out, _) = test_runtime();
+    eval_ok(
+        &mut rt,
+        r#"
+        const path = require("node:path");
+        for (const p of [path.posix, path.win32]) {
+          console.log(p.basename("file", "file") === "", p.basename("/file", "file"));
+          for (const call of [() => p.parse(null), () => p.join("dir", 42), () => p.basename("a", false)]) {
+            try { call(); } catch (err) { console.log(err.code); }
+          }
+        }
+        "#,
+    );
+    let invalid = "ERR_INVALID_ARG_TYPE";
+    assert_eq!(
+        out.lines(),
+        [
+            "true file",
+            invalid,
+            invalid,
+            invalid,
+            "true file",
+            invalid,
+            invalid,
+            invalid
+        ]
     );
 }
 
