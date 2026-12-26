@@ -86,15 +86,32 @@ function makePath(sep, isWin) {
       p = String(p);
       if (p.length === 0) return ".";
       const absolute = isAbs(p);
-      const trailing = /[\\/]$/.test(p);
+      let device = "";
+      if (isWin) {
+        const unc = /^[\\/]{2}([^\\/]+)[\\/]+([^\\/]+)/.exec(p);
+        if (unc) {
+          device = sep + sep + unc[1] + sep + unc[2];
+          p = p.slice(unc[0].length);
+        } else if (/^[a-zA-Z]:/.test(p)) {
+          device = p.slice(0, 2);
+          p = p.slice(2);
+        }
+      }
+      const trailing = p.endsWith("/") || (isWin && p.endsWith("\\"));
       let parts = normalizeArray(p.split(splitRe), !absolute).join(sep);
       if (!parts && !absolute) parts = ".";
       if (parts && trailing) parts += sep;
-      return (absolute ? sep : "") + parts;
+      return device + (absolute ? sep : "") + parts;
     },
     join(...args) {
-      const joined = args.filter((a) => a != null && a !== "").join(sep);
-      return joined === "" ? "." : path.normalize(joined);
+      const paths = args.filter((a) => a != null && a !== "");
+      if (!paths.length) return ".";
+      let joined = paths.join(sep);
+      // Joining a root with another separator must not create a UNC share.
+      if (isWin && !/^[\\/]{2}[^\\/]/.test(paths[0])) {
+        joined = joined.replace(/^[\\/]{2,}/, sep);
+      }
+      return path.normalize(joined);
     },
     resolve(...args) {
       let resolved = "";

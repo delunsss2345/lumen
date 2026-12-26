@@ -2860,6 +2860,27 @@ fn node_os_live_host_data() {
 }
 
 #[test]
+fn win32_paths_preserve_drives_and_shares() {
+    let (mut rt, out, _) = test_runtime();
+    eval_ok(
+        &mut rt,
+        r#"
+        const win = require("node:path").win32;
+        console.log(win.normalize("C:/a/../../b"));
+        console.log(win.normalize("D:foo/../bar"));
+        console.log(win.normalize("D:"));
+        console.log(win.normalize("\\\\host\\share\\..\\file"));
+        console.log(win.join("//host", "share", ".."));
+        console.log(win.join("/", "/a", "b", ".."));
+        "#,
+    );
+    assert_eq!(
+        out.lines(),
+        [r"C:\b", "D:bar", "D:.", r"\\host\share\file", r"\\host\share\", r"\a"]
+    );
+}
+
+#[test]
 fn node_paths_and_disposable_directories() {
     let dir = TempDir::new("dispose");
     let prefix = dir.path("temp-");
