@@ -191,6 +191,17 @@ function setSocketTimeout(message, ms, callback) {
   return message;
 }
 
+// HTTP responses accept strings and Uint8Arrays (including Buffer), unlike a
+// generic Writable. Reject invalid chunks before committing implicit headers.
+function validateResponseChunk(chunk) {
+  if (chunk === null) {
+    throw Object.assign(new TypeError("May not write null values to stream"), { code: "ERR_STREAM_NULL_VALUES" });
+  }
+  if (typeof chunk !== "string" && !(ArrayBuffer.isView(chunk) && chunk instanceof Uint8Array)) {
+    throw Object.assign(new TypeError(`The "chunk" argument must be of type string or an instance of Buffer or Uint8Array. Received ${describeReceived(chunk)}`), { code: "ERR_INVALID_ARG_TYPE" });
+  }
+}
+
 function ServerResponse(req) {
   Writable.call(this);
   this.req = req;
@@ -327,10 +338,12 @@ defineMethods(ServerResponse, class extends Writable {
   // Validate the status while the request handler can still catch the error.
   // Writable queues _write and _final, which would throw after the handler returns.
   write(chunk, encoding, cb) {
+    validateResponseChunk(chunk);
     this._implicitHeader();
     return super.write(chunk, encoding, cb);
   }
   end(chunk, encoding, cb) {
+    if (chunk != null && typeof chunk !== "function") validateResponseChunk(chunk);
     this._implicitHeader();
     return super.end(chunk, encoding, cb);
   }
